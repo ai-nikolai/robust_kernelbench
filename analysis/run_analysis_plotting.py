@@ -73,30 +73,7 @@ def main(argv=None):
     models = df["Model Name"].unique()
     print(models)
 
-    # HARD CODE MODELS:
-    # models = [  
-        # 'Qwen/Qwen3-4B',
-        # 'Qwen/Qwen3-8B',
-        # 'Qwen/Qwen3-14B',
-        # 'Qwen/Qwen3-32B',
-        # 'Qwen/Qwen3-30B-A3B-Instruct-2507',
-        # 'Qwen/Qwen3-Coder-30B-A3B-Instruct',
-        # 'deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct',
-        # 'deepseek/deepseek-v3.1-terminus',
-        # 'mistralai/devstral-2512',
-        # 'openai/gpt-oss-120b'
-    # ]
-    NCOLS=2
-
-    # models = [  
-    #     'Qwen/Qwen3-14B',
-    #     'Qwen/Qwen3-32B',
-    #     'Qwen/Qwen3-30B-A3B-Instruct-2507',
-    #     'deepseek/deepseek-v3.1-terminus',
-    #     'mistralai/devstral-2512',
-    #     'openai/gpt-oss-120b'
-    # ]
-    # NCOLS=3
+    NCOLS = 2
 
     method_order = ["single_stage", "multi_stage", "kernelbench", "kb_multi_stage", "IR", "+IB"]
     # One colour per method (the old code passed a two-colour palette for four hues).

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from robust_kernelbench import compile_driver
 from robust_kernelbench.compile_driver import (
     CompileJob,
     add_common_compile_args,

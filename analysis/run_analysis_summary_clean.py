@@ -23,23 +23,14 @@ from robust_kernelbench.utils.utils import (
     get_folder_path,
 )
 
-# TODO
 def find_experiments_many(base_experiment_name, base_experiments_folder="experiments"):
-    """e.g. exp_slurm_v1"""
-    out_list = []
-    
-    for experiment_name in os.listdir(base_experiments_folder):
-        print("---")
-        print(f"0 - {experiment_name}")
-        if os.path.isdir(os.path.join(os.path.join(base_experiments_folder,experiment_name))):
-            print(f"A - {experiment_name} vs. {base_experiment_name}")
-            if base_experiment_name in experiment_name:
-                print(f"B - ")
-                out_list.append(experiment_name)
-        else:
-            print(f"0 FAIL- {experiment_name} not dir?")
-
-    return out_list
+    """Return experiment directory names containing ``base_experiment_name``."""
+    return sorted(
+        name
+        for name in os.listdir(base_experiments_folder)
+        if os.path.isdir(os.path.join(base_experiments_folder, name))
+        and base_experiment_name in name
+    )
 
 def read_json(filename):
     with open(filename) as file:
@@ -195,36 +186,6 @@ def output_analysis_compilation(df):
 
     return out_dict
 
-# def full_analysis(base_experiment_name, trial=1):
-#     """Running the full analysis..."""
-#     EVALUATIONS_CSV = "evaluations.csv"
-#     METADATA_JSON = "metadata.json"
-
-#     full_analysis_list = []
-
-#     experiments = find_experiments_many(base_experiment_name)
-
-#     print(f"[main: analysis] We found {len(experiments)} experiments")
-
-#     for experiment_name in tqdm(experiments):
-#         try:
-#             folder_path = get_folder_path(experiment_name, trial)
-
-#             csv_name = os.path.join(folder_path, EVALUATIONS_CSV)
-#             json_name = os.path.join(folder_path, METADATA_JSON)
-#             df = pd.read_csv(csv_name)
-#             analysis = output_analysis(df)
-#             metadata = read_json(json_name)
-#             analysis.update(metadata)
-#             full_analysis_list.append(analysis)
-#         except Exception as e:
-#             print("-------")
-#             print(e)
-#             print(f"Skipping {folder_path}.")
-
-#     df_out = pd.DataFrame(full_analysis_list)
-
-#     return df_out
 
 def load_trial_data(base_experiment_name, trial, base_experiments_folder="experiments"):
     """Load evaluation data for a specific trial"""
@@ -277,17 +238,6 @@ def load_trial_data(base_experiment_name, trial, base_experiments_folder="experi
     out_df = pd.DataFrame(all_data)
     return out_df
 
-def get_method_name(df):
-    if df['prompt_type'][0] == "single_stage":
-        return "iterative_refinement_v1"
-    elif df['prompt_type'][0] == "kernelbench":
-        return "iterative_refinement_v2"
-    elif df['prompt_type'][0] == "multi_stage":
-        return "inductive_bias_v1"
-    elif df['prompt_type'][0] == "kb_multi_stage":
-        return "+inductive_bias_v2"
-    else:
-        return df['prompt_type']
 
 def compare_trials(base_experiment_name, trial1=1, trial2=2, base_experiments_folder="experiments"):
     """Compare two trials based on problem_id grouping"""
@@ -416,7 +366,6 @@ def get_args():
 
 if __name__=="__main__":
     # import matplotlib.pyplot as plt
-    import numpy as np
 
     args = get_args()
 

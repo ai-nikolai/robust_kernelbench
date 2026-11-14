@@ -251,14 +251,12 @@ def _record_or_count_failure(writer, *args, **kwargs) -> int:
 
 
 def eval_main_loop(
-    dataset, 
-    experiment_name, 
-    clean_build_dir=True, 
-    trial=None, 
-    verbose=True, 
-    compiled_problem_ids=None, 
-    level=None, 
-    already_evaluated=None,
+    dataset,
+    experiment_name,
+    trial=None,
+    verbose=True,
+    compiled_problem_ids=None,
+    level=None,
     pid_sid_set=frozenset(),
     num_correct_trials=5,
     num_perf_trials=3,

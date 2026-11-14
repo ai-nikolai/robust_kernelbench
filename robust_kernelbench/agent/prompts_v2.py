@@ -1,18 +1,4 @@
-import os
 import sys
-import pandas as pd
-
-from datasets import Dataset, load_dataset
-
-from robust_kernelbench.utils.utils import (
-    get_folder_path,
-    get_file_name
-)
-
-from robust_kernelbench.utils.utils_inference import (
-    create_joined_dataset,
-    extract_code
-)
 
 from robust_kernelbench.agent.prompts_kb import (
     get_prompt_for_backend,
@@ -170,7 +156,6 @@ def generate_debug_compilation_prompt(sample, include_code_format=True, **kwargs
     Generates a prompt for debugging compilation
     """
     reference_code = sample["code"]
-    # generation_code = extract_code(sample["generation"])
     # generation_code = get_generated_code(sample)
 
     # bug_info = get_compile_error_info(sample)
@@ -204,7 +189,6 @@ def generate_debug_runtime_prompt(sample, include_code_format=True, **kwargs):
     Generate prompt for when it compiled but fails during correctness check (i.e. runtime error)
     """
     reference_code = sample["code"]
-    # generation_code = extract_code(sample["generation"])
     # generation_code = get_generated_code(sample)
 
     # bug_info = get_runtime_error_info(sample)
@@ -238,7 +222,6 @@ INSTRUCTION_DEBUG_CORRECTNESS="You are an amazing CUDA Kernel Engineer. You will
 def generate_correctness_prompt(sample, include_code_format=False, **kwargs):
     """Generates a prompt from the reference code..."""
     reference_code = sample["code"]
-    # generation_code = extract_code(sample["generation"])
     # generation_code = get_generated_code(sample)
 
     # bug_info = get_correctness_error_info(sample)
@@ -280,7 +263,6 @@ def generate_improvement_prompt(sample, param_to_improve="speed", include_code_f
         measure = ""
 
     reference_code = sample["code"]
-    # generation_code = extract_code(sample["generation"])
     generation_code = get_generated_code(sample)
 
     previous_score = sample.get("runtime")
@@ -308,7 +290,6 @@ def generate_improvement_prompt_single_stage(sample,  include_code_format=True, 
     """Generates a prompt from the reference code..."""
 
     reference_code = sample["code"]
-    # generation_code = extract_code(sample["generation"])
     try:
         generation_code = get_generated_code(sample)
     except Exception as e:
@@ -373,7 +354,6 @@ def generate_kb_prompt(sample, **kwargs):
 def generate_kb_tts_prompt(sample, case, multi_stage=False, version="v1", **kwargs):
     """ (more or less) Official KB TTS Prompt"""
     reference_code = sample["code"]
-    # generation_code = extract_code(sample["generation"])
     try:
         generation_code = get_generated_code(sample)
     except Exception as e:
@@ -451,125 +431,3 @@ def choose_prompt(sample, trial, prompt_type="normal", run_clean_trial=False):
         run_clean_trial=run_clean_trial,
         module=sys.modules[__name__],
     )
-
-
-
-
-if __name__=="__main__":
-    EXPERIMENT_NAME = "exp_v4_5_q3b"
-    data_repo = "ai-nikolai/KernelBench"
-
-    dataset = load_dataset(data_repo)
-    level = 1
-    split = f"level_{level}"
-    dataset = dataset[split]
-
-    previous_folder_path = get_folder_path(EXPERIMENT_NAME, 1)
-    generations_path = os.path.join(previous_folder_path,"generations.csv")
-    previous_generations = pd.read_csv(generations_path)
-
-    evaluations_path = os.path.join(previous_folder_path,"evaluations.csv")
-    previous_evaluations = pd.read_csv(evaluations_path)
-
-    compilations_path = os.path.join(previous_folder_path,"compilations.csv")
-    previous_compilations = pd.read_csv(compilations_path)
-
-    dataset = create_joined_dataset(
-        dataset,
-        previous_generations = previous_generations,
-        previous_compilations = previous_compilations,
-        previous_evaluations = previous_evaluations,
-    )
-
-    # COUNT FINDER
-    # count = 0
-    # for sample in dataset:
-    #     if sample['second_compile_success'] == True and sample["correctness_success"]==False:
-    #     # if sample["problem_id"] = 96:
-    #         break
-    #     count += 1
-    # print(count)
-
-    idx = 0 #correctness #pid=100
-    idx = 1 #compilation #pid=10
-    idx = 4 #runtime #pid=13
-    idx = 6 #compilation buggy code blocks
-    idx = 7 #debug pid = 16 (more than one code block) #second compile failed.. very interesting...
-    idx = 26 #debug pid = 16 (more than one code block)
-    idx = 95 #compilation pid=96 has feedback
-
-    correctness_sample = dataset[0]
-    compilation_sample = dataset[95]
-    improvement_sample = dataset[4]
-    compilation_bonus_sample = dataset[6]
-    second_compile_sample = dataset[7] #where second compile failed
-    debug_sample = dataset[26]
-
-    first_sample = dataset[idx]
-
-    prompt_type = "multi_stage"
-    # prompt_type = "kb_multi_stage_v2"
-
-
-    _, x1 = choose_prompt(correctness_sample, 2, prompt_type)
-    _, x2 = choose_prompt(compilation_sample, 2, prompt_type)
-    _, x3 = choose_prompt(improvement_sample, 2, prompt_type)
-    _, x4 = choose_prompt(debug_sample, 2, prompt_type)
-    _, x5 = choose_prompt(second_compile_sample, 2, prompt_type)
-
-    assert x1 == "improve_correctness", f"Choose Prompt is failing x1, {x1}"
-    assert x2 == "improve_compilation", f"Choose Prompt is failing x2, {x2}"
-    assert x3 == "improve_runtime", f"Choose Prompt is failing x3, {x3}"
-    assert x4 == "improve_debug", f"Choose Prompt is failing x4, {x4}"
-    assert x5 == "improve_compilation_v2", f"Choose Prompt is failing x5, {x5}"
-
-    sample_to_choose = improvement_sample
-    # prompt_func, prompt_category = choose_prompt(sample_to_choose, 2, "kernelbench") #kb_multi_stage
-    # prompt_func, prompt_category = choose_prompt(sample_to_choose, 2, "kb_multi_stage_v2") #kb_multi_stage
-    prompt_func, prompt_category = choose_prompt(sample_to_choose, 2, "single_stage") #kb_multi_stage
-
-    print(f"[Main] The prompt category is: {prompt_category} and problem_id {sample_to_choose['problem_id']}")
-
-    output = prompt_func(sample_to_choose)
-
-    if True:
-        print(f"[Main] The kernelbench prompt for problem_id {sample_to_choose['problem_id']} is:")
-        print(output)
-
-        # print(f"\n\n=====\n[Main] Debug Compilation Prompt:")
-        # print(generate_debug_compilation_prompt(compilation_sample))
-
-        # print(f"\n\n=====\n[Main] Debug Runtime Prompt:")
-        # print(generate_debug_runtime_prompt(debug_sample))
-        # pprint(debug_sample)
-
-        # print(f"\n\n=====\n[Main] Correctness Prompt:")
-        # print(generate_correctness_prompt(correctness_sample))
-        # pprint(correctness_sample)
-
-        # print(f"\n\n=====\n[Main] Improvement Prompt:")
-        # print(generate_improvement_prompt(improvement_sample))
-
-        # print(f"\n\n=====\n[Main] Debug Runtime Prompt:")
-        # print(generate_debug_compilation_prompt(second_compile_sample))
-        # pprint(debug_sample)
-
-
-    # OTHER STUFF WE USED TO TEST BEFORE... OBSOLETE
-    # if False:
-    #     ref_code = """import torch
-    # from torch import nn
-    # class MyModel(nn.Module):
-    #     def forward(self,A):
-    #         return A
-    # """
-    #     print("\n\n\n=====\nGenerate Prompt:----\n", generate_prompt(ref_code) )
-    #     print("\n\n\n=====\nGenerate Translation Prompt:----\n", generate_translation_prompt(ref_code, translation_lang = "cuda", input_lang = "cuda"))
-    #     print("\n\n\n=====\nGenerate Debug Prompt:----\n", generate_debug_prompt(ref_code, "[COMPILER INFO]: Line 73, there was no bug reason.") )
-    #     print("\n\n\n=====\nGenerate Improvement Prompt:----\n", generate_improvement_prompt(ref_code, "64ms", "5ms", "speed") )
-
-# todos:
-# metadata.json during inference
-# prompts: debug, improvement, improvement scientist, self-evaluation prompt, reflection prompt, improve with reflection
-# eval: memory measurement
-# pipeline: parallel, sequential, tree sampling (K,T)

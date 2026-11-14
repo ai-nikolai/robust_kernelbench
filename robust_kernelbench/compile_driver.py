@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 from robust_kernelbench import artifacts
-from robust_kernelbench.logging_utils import get_logger
+from robust_kernelbench.logging_utils import get_logger, setup_logging
 from robust_kernelbench.utils.utils import (
     construct_generation_dict,
     get_file_name,
@@ -509,3 +509,29 @@ def resolve_experiment_name(args) -> str:
     if not name:
         raise SystemExit("ERROR: one of --experiment_name/--experiment is required")
     return name
+
+
+def compile_cli(argv=None, *, mode: str, description: str) -> int:
+    """Shared CLI implementation for the parallel/sequential entry points."""
+    parser = argparse.ArgumentParser(description=description)
+    add_common_compile_args(parser)
+    args = parser.parse_args(argv)
+    if args.mode is None:
+        args.mode = mode
+
+    setup_logging(args.log_level, force=True)
+    configure_multiprocessing()
+
+    experiment_name = resolve_experiment_name(args)
+    pid_sid_set = get_compiled_pid_sid(experiment_name, args.trial)
+    failures = compile_all(
+        experiment_name=experiment_name,
+        trial=args.trial,
+        num_processes=args.num_processes,
+        target_problem_id=args.problem_id,
+        pid_sid_set=pid_sid_set,
+        mode=args.mode,
+        timeout=args.timeout,
+        limit=args.limit,
+    )
+    return 0 if failures == 0 else 1

@@ -13,7 +13,6 @@ tested) without vLLM or SGLang installed.
 from __future__ import annotations
 
 import argparse
-import csv
 import gc
 import json
 import os
@@ -23,7 +22,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from robust_kernelbench import artifacts, tasks
 from robust_kernelbench.logging_utils import get_logger, setup_logging
@@ -31,8 +30,6 @@ from robust_kernelbench.agent.prompt_common import choose_prompt
 from robust_kernelbench.utils.utils import get_file_name, get_folder_path
 from robust_kernelbench.utils.utils_inference import create_joined_dataset, extract_code
 
-# Generated kernel sources land in CSV cells; the 128 KiB default is too small.
-csv.field_size_limit(sys.maxsize)
 
 logger = get_logger(__name__)
 
@@ -707,8 +704,6 @@ def run_main(argv=None, backend_kind="vllm", description="Kernel generation"):
         )
 
     logger.info("all init finished; running the pipeline")
-
-    import pandas as pd
 
     results_df = run_pipeline(
         dataset,

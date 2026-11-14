@@ -12,8 +12,6 @@ import signal
 import subprocess
 import time
 
-import pytest
-
 from robust_kernelbench.evaluate_all import (
     _ensure_trailing_newline,
     _kill_subprocess_group,

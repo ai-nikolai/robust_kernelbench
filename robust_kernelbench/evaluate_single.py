@@ -62,7 +62,6 @@ def get_dataframe_results(results):
     return out_df
 
 
-# This is from the "eval.py" file.
 def set_seed(seed: int):
     torch.manual_seed(seed)
     # NOTE: this only sets on current cuda device
@@ -247,21 +246,6 @@ def get_timing_stats(elapsed_times: list[float], device: torch.device = None) ->
     return stats
 
 
-#Additional Functions (eval.py and others?)
-def gpu_cache_clean(device: torch.device = torch.device("cuda:0")):
-    """Cleans up the GPU cache."""
-    # Clear CUDA cache and reset GPU state
-    torch.cuda.empty_cache()
-    # with torch.cuda.device(device):
-    #     torch.cuda.empty_cache()
-
-    #     # does this help?
-    #     torch.cuda.reset_peak_memory_stats(device=device)
-
-    #     torch.cuda.synchronize(
-    #         device=device
-    #     )  # Wait for all CUDA operations to complete
-
 def memory_cleanup(curr_context: dict|Any=None, device: torch.device=None, custom_string: str="", verbose: bool=False):
     """
     Clean up env, gpu cache, and compiled CUDA extensions after evaluation
@@ -274,13 +258,12 @@ def memory_cleanup(curr_context: dict|Any=None, device: torch.device=None, custo
         print(f"Allocated memory: {torch.cuda.memory_allocated()}")
         print(f"Cached memory: {torch.cuda.memory_reserved()}")
     # print(curr_context)
-    
+
     if curr_context:
         del curr_context
     gc.collect()
     torch.cuda.empty_cache()
 
-    # gpu_cache_clean(device=device)
     if verbose:
         print("\n---after")
         print(f"Allocated memory: {torch.cuda.memory_allocated()}")
@@ -385,8 +368,6 @@ def _compare_output_sequences(
     return True, ""
 
 
-# TODO: edit this to include multiple new_model_instances...
-# Clean compile folder...
 def run_and_check_correctness(
     original_model_instance: nn.Module,
     new_model_instance: nn.Module,
@@ -494,23 +475,22 @@ def run_and_check_correctness(
 
     if pass_count == num_correct_trials:
         return KernelExecResult(
-            compiled=True, 
+            compiled=True,
             correctness_success=True,
-            correctness=True, 
-            metadata=metadata, 
+            correctness=True,
+            metadata=metadata,
             main_error=format_exception_string(exception_str),
         )
     else:
         return KernelExecResult(
-            compiled=True, 
+            compiled=True,
             correctness_success=True,
-            correctness=False, 
-            metadata=metadata, 
+            correctness=False,
+            metadata=metadata,
             main_error=format_exception_string(exception_str),
         )
 
 
-# TODO: need to clean up build dirs...
 def eval_kernel_against_ref(
     original_model_src: str,
     custom_model_src: str,
@@ -549,20 +529,20 @@ def eval_kernel_against_ref(
         linewidth=80,  # Maximum width before wrapping
     )
 
-    # set CUDA device
+    if device is None:
+        device = torch.cuda.current_device()
     torch.cuda.set_device(device)
 
     context = {}
-    context_new = {}
 
     if verbose:
         print(f"[Eval] Start Evalulation! on device: {device}")
         print("[Eval] Loading Original Model")
 
-    (Model, get_init_inputs, get_inputs), orig_compilation_status, (orig_std_compile, orig_std_runtime) = load_original_model_and_inputs(
-        original_model_src, 
-        context, 
-        build_dir
+    (Model, get_init_inputs, get_inputs), _orig_status, _orig_output = load_original_model_and_inputs(
+        original_model_src,
+        context,
+        build_dir,
     )
     set_seed(seed_num)  # set seed for reproducible input
     init_inputs = get_init_inputs()
@@ -578,42 +558,30 @@ def eval_kernel_against_ref(
             print("[Eval] Original Model Loaded")
 
 
-    # Now we can compile new model.
-    # torch.cuda.synchronize(device=device)  # This is needed as we otherwise get stuck on the next step... ?
-    # print("[Eval] Sync done....")
-    
+
     if verbose:
         print("[Eval] Loading and Compiling New Model with Custom CUDA Kernel")
 
-    try:
-        metadata = {}  # for storing result metadata
-        # metadata["hardware"] = torch.cuda.get_device_name(device=device)
-        metadata["device"] = str(device)  # for debugging
-        metadata["execution_status"] = None
-    except Exception as e:
-        print("[Eval] Failed with basics....")
-        print(e)
+    metadata = {"device": str(device), "execution_status": None}
 
     # this is where compilation happens
     compilation_output = False
     try:
-        
-        # os.environ["TORCH_USE_CUDA_DSA"] = "1"  # compile with device side assertion
+
         custom_model_src = (
             "import os\n" f"os.environ['TORCH_USE_CUDA_DSA'] = '1'\n"
         ) + custom_model_src
         print("[Eval] running load custom model...")
-        # add hash for later to distinguish between multi-turn kernels
-        ModelNew, compilation_status, (std_compile, std_runtime), (comp_o, exe_o) = load_custom_model(
-            custom_model_src, 
-            context, 
+        ModelNew, compilation_status, (std_compile, std_runtime), _ = load_custom_model(
+            custom_model_src,
+            context,
             build_dir_new,
             device
         )
         compilation_output = True
         print("[Eval] Loading Custom Model returned something")
         metadata["compilation_status"] = compilation_status
-        
+
         try:
             torch.cuda.synchronize(device=device)  # This will cause CUDA errors
             print("[Eval] CUDA synchronize (Model compilation) successful...")
@@ -627,9 +595,9 @@ def eval_kernel_against_ref(
 
             return KernelExecResult(
                 cuda_success=False,
-                compiled=True, 
-                runtime_success=True, 
-                metadata=metadata, 
+                compiled=True,
+                runtime_success=True,
+                metadata=metadata,
                 main_output=std_compile,
                 main_traceback=tmp_traceback if tmp_traceback else "",
 
@@ -641,7 +609,7 @@ def eval_kernel_against_ref(
         if not compilation_output:
             print("[Eval] No compilation output. Therefore getting it from the exception.")
             try:
-                _, compilation_status, (std_compile, std_runtime), (comp_o, exe_o) = e.kernel_output_added
+                _, compilation_status, (std_compile, std_runtime), _ = e.kernel_output_added
             except Exception:
                 # hopefully this means that load_custom_model returned a useful output
                 pass
@@ -653,7 +621,6 @@ def eval_kernel_against_ref(
                 f"[Eval] Lock file error during compilation, Please retry. Error: {e}"
             )
             memory_cleanup(context, device)
-            memory_cleanup(context_new, device)
             raise e
 
         else:
@@ -666,12 +633,11 @@ def eval_kernel_against_ref(
                 metadata["compilation_traceback"] = tmp_traceback
 
                 memory_cleanup(context, device)
-                memory_cleanup(context_new, device)
 
                 return KernelExecResult(
-                    compiled=False, 
-                    runtime_success=False, 
-                    metadata=metadata, 
+                    compiled=False,
+                    runtime_success=False,
+                    metadata=metadata,
                     main_output=std_compile,
                     main_traceback=tmp_traceback if tmp_traceback else "",
 
@@ -687,23 +653,21 @@ def eval_kernel_against_ref(
 
 
                 memory_cleanup(context, device)
-                memory_cleanup(context_new, device)
 
                 return KernelExecResult(
-                    compiled=True, 
-                    runtime_success=False, 
-                    metadata=metadata, 
-                    main_output=std_runtime, 
+                    compiled=True,
+                    runtime_success=False,
+                    metadata=metadata,
+                    main_output=std_runtime,
                     main_error=format_exception_string(e),
                     main_traceback=tmp_traceback if tmp_traceback else "",
                 )  # skip further steps
             else:
                 memory_cleanup(context, device)
-                memory_cleanup(context_new, device)
 
                 print(f"[STRANGE] You are having success in compilation / runtime, but still an exception.\n---:\n{e}")
                 raise e
-                
+
     print("[EVAL] Compilation was fully successful.")
     # at this point we passed compilation
     exec_std_output=""
@@ -712,12 +676,7 @@ def eval_kernel_against_ref(
             set_seed(seed_num)  # set seed for reproducible weights
             with OutputCapture() as capture:
                 custom_model = ModelNew(*init_inputs)
-                try:
-                    exec_std_output = capture.get_output()
-                except Exception as e:
-                    print("[Strange] capture.get_output() failed")
-                    print(e)
-                    exec_std_output = ""
+            exec_std_output = capture.get_output()
             assert hasattr(custom_model, "forward")
             try:
                 torch.cuda.synchronize(device=device)  # This will cause CUDA errors
@@ -733,10 +692,10 @@ def eval_kernel_against_ref(
 
                 return KernelExecResult(
                     cuda_success=False,
-                    compiled=True, 
-                    runtime_success=True, 
-                    loading_success=True, #setting this as true... as the code worked... 
-                    metadata=metadata, 
+                    compiled=True,
+                    runtime_success=True,
+                    loading_success=True, #setting this as true... as the code worked...
+                    metadata=metadata,
                     main_output=std_compile,
                     main_traceback=tmp_traceback if tmp_traceback else "",
 
@@ -749,7 +708,6 @@ def eval_kernel_against_ref(
         )
         # TODO: add metadata for runtime error e.g. error in launching kernel, illegal memory access, ...
         memory_cleanup(context, device)
-        memory_cleanup(context_new, device)
 
         metadata["execution_error"] = e
         metadata["execution_output"] = exec_std_output
@@ -786,12 +744,12 @@ def eval_kernel_against_ref(
 
         return KernelExecResult(
             cuda_success=False,
-            compiled=True, 
-            runtime_success=True, 
-            loading_success=False, 
+            compiled=True,
+            runtime_success=True,
+            loading_success=False,
             correctness_success=False,
             timing_success=False,
-            correctness=False, 
+            correctness=False,
             metadata=metadata,
             main_output=exec_std_output,
             main_traceback=tmp_traceback if tmp_traceback else "",
@@ -809,7 +767,6 @@ def eval_kernel_against_ref(
         metadata["execution_traceback"] = tmp_traceback
 
         memory_cleanup(context, device)
-        memory_cleanup(context_new, device)
 
         return KernelExecResult(
             cuda_success=not is_cuda_error(e),
@@ -857,21 +814,20 @@ def eval_kernel_against_ref(
         metadata["correctness_execution_traceback"] = tmp_traceback
 
         # memory_cleanup(context, device)
-        # memory_cleanup(context_new, device)
 
         return KernelExecResult(
             cuda_success=False,
-            compiled=True, 
-            runtime_success=True, 
-            loading_success=True, 
+            compiled=True,
+            runtime_success=True,
+            loading_success=True,
             correctness_success=False,
             timing_success=False,
-            correctness=False, 
+            correctness=False,
             metadata=metadata,
             main_output=format_exception_string(e),
             main_traceback = tmp_traceback if tmp_traceback else "",
             main_error=format_exception_string(e),
-        )  # skip further steps      
+        )  # skip further steps
     except Exception as e:
         print(f"[Eval] Failed during run_and_check_correctness - function.... (Other Exception){e}")
         # TODO: (maybe) add metadata for runtime error e.g. error in launching kernel, illegal memory access, ...
@@ -882,21 +838,20 @@ def eval_kernel_against_ref(
         metadata["correctness_execution_traceback"] = tmp_traceback
 
         memory_cleanup(context, device)
-        memory_cleanup(context_new, device)
 
         return KernelExecResult(
-            compiled=True, 
-            runtime_success=True, 
-            loading_success=True, 
+            compiled=True,
+            runtime_success=True,
+            loading_success=True,
             correctness_success=False,
             timing_success=False,
-            correctness=False, 
+            correctness=False,
             metadata=metadata,
             main_output=format_exception_string(e),
             main_traceback = tmp_traceback if tmp_traceback else "",
             main_error=format_exception_string(e),
         )  # skip further steps
-    
+
     custom_timing_success=False
     # NOTE: KernelExecResult is a pydantic model, which *copies* the metadata dict on
     # validation, so post-construction metadata must be written through the result object.
@@ -1012,7 +967,6 @@ def eval_kernel_against_ref(
         kernel_exec_result.metadata["execution_status"] = "success"
 
     memory_cleanup(context, device)
-    memory_cleanup(context_new, device)
 
     return kernel_exec_result
 
@@ -1047,10 +1001,10 @@ def eval_wrapper(
     )
 
 def evaluate_single(
-    original_path, 
-    new_path, 
-    build_dir=None, 
-    build_dir_new=None, 
+    original_path,
+    new_path,
+    build_dir=None,
+    build_dir_new=None,
     # other
     seed_num = 42,
     num_correct_trials = 5,
@@ -1103,7 +1057,7 @@ def evaluate_single(
         logger.info("evaluation finished in %s", datetime.now() - start)
         output = results.model_dump()
 
-    except (Exception, SystemExit) as e:  # noqa: BLE001 - generated code may call sys.exit
+    except (Exception, SystemExit):  # noqa: BLE001 - generated code may call sys.exit
         logger.exception("evaluation failed entirely for trial=%s pid=%s sid=%s", trial, problem_id, sample_id)
         output = KernelExecResult().model_dump()
 
@@ -1197,7 +1151,7 @@ def cli() -> None:
 
 if __name__ == "__main__":
     cli()
-  
+
 
 # Example Bash command:
 # orginal_path = experiments/exp_local_v3/trial_1/kernel/9__sample__ref_kernel/9_Tall_skinny_matrix_multiplication_.py
