@@ -5,7 +5,7 @@
 #SBATCH --error=/hx2-weka/home/nr1713/robust_kernelbench/logs/science_kb_5steps_%j.err
 #SBATCH --time=23:59:59
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:3
+#SBATCH --gres=gpu:2
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=400G
@@ -14,7 +14,9 @@
 #   * baseline + 5 repair/improvement rounds
 #   * two prompt families: kernelbench and kb_multi_stage
 #   * every level in the dataset (1, 2, 3)
-#   * local Qwen3-Coder-30B-A3B-Instruct on GPUs 0,1; evaluation on GPU 2
+#   * local Qwen3-Coder-30B-A3B-Instruct on GPUs 0,1 (TP=2)
+#   * evaluation co-located on GPU 0; the server sleeps between stages so the
+#     eval child sees exactly one GPU and cannot allocate across both devices
 #
 # Each (level, prompt family) gets its own experiment directory:
 #   experiments/exp_science_v0_level_1_kernelbench/trial_1 ... trial_6
@@ -44,7 +46,8 @@ ENV_KB="${ENV_KB:-env_kb2}"
 SERVER_PORT="${SERVER_PORT:-30000}"
 SERVER_TIME_OUT_SECONDS="${SERVER_TIME_OUT_SECONDS:-3600}"
 TENSOR_PARALLEL_SIZE="${TENSOR_PARALLEL_SIZE:-2}"
-GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.90}"
+GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.85}"
+EVAL_GPU="${EVAL_GPU:-0}"
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-32768}"
 MAX_TOKENS="${MAX_TOKENS:-16384}"
 
@@ -68,6 +71,7 @@ setsid python3 -m vllm.entrypoints.openai.api_server \
     --max-model-len "${MAX_MODEL_LEN}" \
     --gpu-memory-utilization "${GPU_MEM_UTIL}" \
     --dtype bfloat16 \
+    --enable-sleep-mode \
     --disable-log-requests \
     > logs/science_kb_5steps_server_${SLURM_JOB_ID:-local}.log 2>&1 &
 SERVER_PID=$!
@@ -105,7 +109,9 @@ wait_for_server || exit 1
 
 conda deactivate
 conda activate "${ENV_KB}"
-export CUDA_VISIBLE_DEVICES=2
+# Exactly one visible GPU for compile/eval; the vLLM server is slept via
+# run_main's pause/resume hooks before this point.
+export CUDA_VISIBLE_DEVICES="${EVAL_GPU}"
 
 for LEVEL in ${LEVELS}; do
     for MODE in ${MODES}; do
@@ -140,6 +146,7 @@ for LEVEL in ${LEVELS}; do
             --model_name "${MODEL_NAME}" \
             --parent_prompt_type kernelbench \
             --serving_backend vllm \
+            --enable_sleep \
             --online_service_url "http://localhost:${SERVER_PORT}/v1" \
             --tensor_parallel_size "${TENSOR_PARALLEL_SIZE}" \
             --max_model_len "${MAX_MODEL_LEN}" \

@@ -160,7 +160,8 @@ a lightweight machine.
 The reference evaluation protocol is:
 
 - all tasks in the dataset, across `level_1`, `level_2` and `level_3`;
-- a local `Qwen/Qwen3-Coder-30B-A3B-Instruct` server (vLLM, tensor parallel = 2);
+- a local `Qwen/Qwen3-Coder-30B-A3B-Instruct` server (vLLM, tensor parallel = 2) on 2 H200s;
+- evaluation co-located on GPU 0; the server sleeps between stages and the eval child sees only that one GPU;
 - one baseline round followed by **five improvement rounds** (trials `1..6`);
 - two prompt families, evaluated independently:
   - `kernelbench`
@@ -173,7 +174,7 @@ Run it with:
 sbatch scripts/slurm_science_kb_5steps.sh
 ```
 
-The reference run is scheduled as Slurm job `1658397` on the `gpu` partition.
+The reference run is scheduled as Slurm job `1670732` on the `gpu` partition.
 The job uses dataset revision `v0.1.0`; this `0.1.1` release only updates the
 documentation and protocol description.
 
