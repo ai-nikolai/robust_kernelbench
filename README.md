@@ -302,7 +302,7 @@ Schedule it with:
 sbatch scripts/slurm_science_kb_5steps.sh
 ```
 
-The reference run is scheduled as Slurm job `1670732` on the `gpu` partition
+The reference run is scheduled as Slurm job `1673681` on the `gpu` partition
 (currently pending due to cluster priority).
 
 The script uses dataset revision `v0.1.0`, model `Qwen/Qwen3-Coder-30B-A3B-Instruct`,

@@ -72,7 +72,7 @@ setsid python3 -m vllm.entrypoints.openai.api_server \
     --gpu-memory-utilization "${GPU_MEM_UTIL}" \
     --dtype bfloat16 \
     --enable-sleep-mode \
-    --disable-log-requests \
+    --no-enable-log-requests \
     > logs/science_kb_5steps_server_${SLURM_JOB_ID:-local}.log 2>&1 &
 SERVER_PID=$!
 

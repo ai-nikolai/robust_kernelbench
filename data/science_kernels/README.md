@@ -174,7 +174,7 @@ Run it with:
 sbatch scripts/slurm_science_kb_5steps.sh
 ```
 
-The reference run is scheduled as Slurm job `1670732` on the `gpu` partition.
+The reference run is scheduled as Slurm job `1673681` on the `gpu` partition.
 The job uses dataset revision `v0.1.0`; this `0.1.1` release only updates the
 documentation and protocol description.
 
