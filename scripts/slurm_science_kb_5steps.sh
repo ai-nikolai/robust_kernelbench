@@ -45,8 +45,16 @@ ENV_MODEL="${ENV_MODEL:-env_vllm30}"
 ENV_KB="${ENV_KB:-env_kb2}"
 SERVER_PORT="${SERVER_PORT:-30000}"
 SERVER_TIME_OUT_SECONDS="${SERVER_TIME_OUT_SECONDS:-3600}"
-TENSOR_PARALLEL_SIZE="${TENSOR_PARALLEL_SIZE:-2}"
-GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.85}"
+# SLURM populates this from --gres=gpu:N.  Submit with `--gres=gpu:1` to run
+# the same job on one H200 (TP=1, server and eval co-located on GPU 0).
+GPU_COUNT="${GPU_COUNT:-${SLURM_GPUS_ON_NODE:-2}}"
+GPU_COUNT="${GPU_COUNT%%(*}"
+TENSOR_PARALLEL_SIZE="${TENSOR_PARALLEL_SIZE:-${GPU_COUNT}}"
+if [ "${GPU_COUNT}" -eq 1 ]; then
+    GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.80}"
+else
+    GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.85}"
+fi
 EVAL_GPU="${EVAL_GPU:-0}"
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-32768}"
 MAX_TOKENS="${MAX_TOKENS:-16384}"
@@ -61,7 +69,7 @@ mkdir -p logs
 source "${CONDA_SH}"
 conda activate "${ENV_MODEL}"
 
-export CUDA_VISIBLE_DEVICES=0,1
+export CUDA_VISIBLE_DEVICES="$(seq -s, 0 $((GPU_COUNT - 1)))"
 setsid python3 -m vllm.entrypoints.openai.api_server \
     --model "${MODEL_NAME}" \
     --served-model-name "${MODEL_NAME}" \

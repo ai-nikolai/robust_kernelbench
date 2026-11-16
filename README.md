@@ -302,6 +302,15 @@ Schedule it with:
 sbatch scripts/slurm_science_kb_5steps.sh
 ```
 
+For a single-H200 variant (tensor parallel 1, server and eval co-located on
+GPU 0, lower memory fraction):
+
+```bash
+GPU_MEM_UTIL=0.80 sbatch --gres=gpu:1 scripts/slurm_science_kb_5steps.sh
+```
+
+The 2-GPU job currently queued is `1673681`.
+
 The reference run is scheduled as Slurm job `1673681` on the `gpu` partition
 (currently pending due to cluster priority).
 
