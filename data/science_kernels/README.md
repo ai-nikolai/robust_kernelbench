@@ -181,9 +181,9 @@ GPU 0, lower memory fraction):
 GPU_MEM_UTIL=0.80 sbatch --gres=gpu:1 scripts/slurm_science_kb_5steps.sh
 ```
 
-The single-GPU job currently queued is `1684038`.
+The single-GPU job currently queued is `1689304`.
 
-The reference run is scheduled as Slurm job `1684038` on the `gpu` partition.
+The reference run is scheduled as Slurm job `1689304` on the `gpu` partition.
 The job uses dataset revision `v0.1.0`; this `0.1.1` release only updates the
 documentation and protocol description.
 

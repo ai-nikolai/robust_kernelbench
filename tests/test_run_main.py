@@ -204,6 +204,13 @@ def test_serving_backend_none_contacts_nothing(monkeypatch):
     assert calls == []
 
 
+def test_server_control_failure_is_loud(monkeypatch):
+    monkeypatch.setattr(run_main, "_post_json", lambda url, timeout=60: None)
+
+    with pytest.raises(RuntimeError, match="could not pause"):
+        server_control(PipelineConfig(serving_backend="sglang", use_online=1), "pause")
+
+
 def test_server_host_port_parsing():
     config = PipelineConfig(online_service_url="http://example.host:1234/v1")
     assert config.server_host_port() == ("example.host", 1234)

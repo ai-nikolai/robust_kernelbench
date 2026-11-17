@@ -408,7 +408,12 @@ def server_control(config: PipelineConfig, action: str) -> None:
     host, port = config.server_host_port()
     url = f"http://{host}:{port}{endpoints[action]}"
     logger.info("serving backend %s: %s -> %s", config.serving_backend, action, url)
-    _post_json(url)
+    if _post_json(url) is None:
+        raise RuntimeError(
+            f"serving backend {config.serving_backend!r} could not {action} at {url}; "
+            "check the server log. For vLLM, /sleep and /wake_up require "
+            "--enable-sleep-mode and VLLM_SERVER_DEV_MODE=1."
+        )
 
 
 def pause_server(config: PipelineConfig) -> None:
@@ -513,9 +518,23 @@ def run_job(config: PipelineConfig, job: JobSpec, experiment_name: str) -> None:
     if config.inference == 1:
         try:
             resume_server(config)
+        except Exception as e:  # noqa: BLE001 - server control failure is a stage failure
+            raise StageError("resume-server", job, reason=str(e)) from e
+
+        try:
             run(build_inference_command(config, job, experiment_name), "inference", job=job)
-        finally:
+        except BaseException:
+            # Try to park the server, but never mask the inference error.
+            try:
+                pause_server(config)
+            except Exception as pause_error:  # noqa: BLE001
+                logger.error("could not pause the server after an inference failure: %s", pause_error)
+            raise
+
+        try:
             pause_server(config)
+        except Exception as e:  # noqa: BLE001
+            raise StageError("pause-server", job, reason=str(e)) from e
 
         # The inference entry point used to exit 0 even when every request failed (e.g. the
         # model server had crashed), which let the pipeline report "jobs succeeded" while

@@ -70,6 +70,9 @@ source "${CONDA_SH}"
 conda activate "${ENV_MODEL}"
 
 export CUDA_VISIBLE_DEVICES="$(seq -s, 0 $((GPU_COUNT - 1)))"
+# vLLM 0.30 exposes /sleep and /wake_up only when the dev API routers are on.
+# These endpoints are what let the co-located evaluation reclaim the GPU.
+export VLLM_SERVER_DEV_MODE=1
 setsid python3 -m vllm.entrypoints.openai.api_server \
     --model "${MODEL_NAME}" \
     --served-model-name "${MODEL_NAME}" \
