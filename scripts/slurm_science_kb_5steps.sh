@@ -38,6 +38,7 @@ VERSION="${VERSION:-science_v0}"
 LEVELS="${LEVELS:-1 2 3}"
 MODES="${MODES:-kernelbench kb_multi_stage}"
 SEED="${SEED:-42}"
+EVAL_MEM_GB="${EVAL_MEM_GB:-64}"
 RESET_EXPERIMENTS="${RESET_EXPERIMENTS:-0}"
 
 CONDA_SH="${CONDA_SH:-/hx2-weka/home/nr1713/miniconda3/etc/profile.d/conda.sh}"
@@ -167,7 +168,7 @@ for LEVEL in ${LEVELS}; do
             --seed "${SEED}" \
             --num_procs 4 \
             --eval_timeout 1800 \
-            --eval_mem_gb 24 \
+            --eval_mem_gb "${EVAL_MEM_GB}" \
             --num_correct_trials 5 \
             --num_perf_trials 3 \
             --level "${LEVEL}" \

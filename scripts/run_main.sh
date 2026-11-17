@@ -53,7 +53,7 @@ NUM_CORRECT_TRIALS="${NUM_CORRECT_TRIALS:-5}"
 NUM_PERF_TRIALS="${NUM_PERF_TRIALS:-3}"
 NUM_PROCS="${NUM_PROCS:-4}"
 EVAL_TIMEOUT="${EVAL_TIMEOUT:-1800}"
-EVAL_MEM_GB="${EVAL_MEM_GB:-24}"     # address-space cap per eval child
+EVAL_MEM_GB="${EVAL_MEM_GB:-64}"     # address-space cap per eval child
 LOG_LEVEL="${LOG_LEVEL:-INFO}"
 
 # Deleting an existing experiment directory is destructive, so it is opt-in.

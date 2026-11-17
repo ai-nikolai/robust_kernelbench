@@ -264,7 +264,7 @@ def eval_main_loop(
     rtol=None,
     flush_l2=True,
     timeout=600,
-    eval_mem_gb=24,
+    eval_mem_gb=64,
     log_level=None,
     ):
     """Main Eval Loop"""
@@ -507,8 +507,8 @@ def get_args(argv=None):
     parser.add_argument(
         "--eval_mem_gb",
         type=non_negative_float,
-        default=24.0,
-        help="Address-space cap for one eval child in GB (0 disables the cap).",
+        default=64.0,
+        help="Address-space cap for one eval child in GB (0 disables the cap; default 64).",
     )
     parser.add_argument("--log-level", type=str, default="INFO", help="Logging level (DEBUG/INFO/WARNING/...).")
 

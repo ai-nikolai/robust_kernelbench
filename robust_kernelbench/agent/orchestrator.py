@@ -137,7 +137,7 @@ class PipelineConfig:
 
     # Address-space cap for a single eval child (GB).  0 disables the cap.
     # Stops one pathological kernel from exhausting the job's host memory.
-    eval_mem_gb: float = 24.0
+    eval_mem_gb: float = 64.0
 
     # Orchestration
     reset_experiments: bool = False
@@ -714,8 +714,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--eval_mem_gb",
         type=non_negative_float,
-        default=24.0,
-        help="Address-space cap for a single eval child in GB (0 disables).",
+        default=64.0,
+        help="Address-space cap for a single eval child in GB (0 disables; default 64).",
     )
 
     # Orchestration
