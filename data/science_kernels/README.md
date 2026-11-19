@@ -160,7 +160,7 @@ a lightweight machine.
 The reference evaluation protocol is:
 
 - all tasks in the dataset, across `level_1`, `level_2` and `level_3`;
-- a local `Qwen/Qwen3-Coder-30B-A3B-Instruct` server (vLLM); the queued job uses 1 H200 with tensor parallel 1;
+- a local `Qwen/Qwen3-Coder-30B-A3B-Instruct` server (vLLM); the queued job uses 2 H200s: server TP=1 on GPU 0, evaluation on GPU 1;
 - evaluation co-located on GPU 0; the server sleeps between stages and the eval child sees only that one GPU;
 - one baseline round followed by **five improvement rounds** (trials `1..6`);
 - two prompt families, evaluated independently:
@@ -181,9 +181,9 @@ GPU 0, lower memory fraction):
 GPU_MEM_UTIL=0.80 sbatch --gres=gpu:1 scripts/slurm_science_kb_5steps.sh
 ```
 
-The single-GPU job currently queued is `1689543`.
+The current job is queued as `1709409` (2 GPUs, split server/eval).
 
-The reference run is scheduled as Slurm job `1689543` on the `gpu` partition.
+The reference run is scheduled as Slurm job `1709409` on the `gpu` partition.
 The job uses dataset revision `v0.1.0`; this `0.1.1` release only updates the
 documentation and protocol description.
 

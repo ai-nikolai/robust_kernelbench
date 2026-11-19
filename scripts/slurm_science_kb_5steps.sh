@@ -56,7 +56,11 @@ if [ "${GPU_COUNT}" -eq 1 ]; then
 else
     GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.85}"
 fi
+SERVER_GPU="${SERVER_GPU:-0}"
 EVAL_GPU="${EVAL_GPU:-0}"
+# SLEEP_MODE=1 co-locates eval with the server (single GPU: both on GPU 0).
+# SLEEP_MODE=0 keeps the server resident on SERVER_GPU and runs eval on EVAL_GPU.
+SLEEP_MODE="${SLEEP_MODE:-1}"
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-32768}"
 MAX_TOKENS="${MAX_TOKENS:-16384}"
 
@@ -70,10 +74,15 @@ mkdir -p logs
 source "${CONDA_SH}"
 conda activate "${ENV_MODEL}"
 
-export CUDA_VISIBLE_DEVICES="$(seq -s, 0 $((GPU_COUNT - 1)))"
-# vLLM 0.30 exposes /sleep and /wake_up only when the dev API routers are on.
-# These endpoints are what let the co-located evaluation reclaim the GPU.
-export VLLM_SERVER_DEV_MODE=1
+if [ "${SLEEP_MODE}" = "1" ]; then
+    export CUDA_VISIBLE_DEVICES="$(seq -s, 0 $((GPU_COUNT - 1)))"
+    # vLLM 0.30 exposes /sleep and /wake_up only when the dev API routers are on.
+    export VLLM_SERVER_DEV_MODE=1
+    VLLM_EXTRA=(--enable-sleep-mode)
+else
+    export CUDA_VISIBLE_DEVICES="${SERVER_GPU}"
+    VLLM_EXTRA=()
+fi
 setsid python3 -m vllm.entrypoints.openai.api_server \
     --model "${MODEL_NAME}" \
     --served-model-name "${MODEL_NAME}" \
@@ -83,8 +92,8 @@ setsid python3 -m vllm.entrypoints.openai.api_server \
     --max-model-len "${MAX_MODEL_LEN}" \
     --gpu-memory-utilization "${GPU_MEM_UTIL}" \
     --dtype bfloat16 \
-    --enable-sleep-mode \
     --no-enable-log-requests \
+    ${VLLM_EXTRA[@]+"${VLLM_EXTRA[@]}"} \
     > logs/science_kb_5steps_server_${SLURM_JOB_ID:-local}.log 2>&1 &
 SERVER_PID=$!
 
@@ -121,8 +130,8 @@ wait_for_server || exit 1
 
 conda deactivate
 conda activate "${ENV_KB}"
-# Exactly one visible GPU for compile/eval; the vLLM server is slept via
-# run_main's pause/resume hooks before this point.
+# Exactly one visible GPU for compile/eval.  In co-located mode the server is
+# asleep at this point; in split mode it stays resident on SERVER_GPU.
 export CUDA_VISIBLE_DEVICES="${EVAL_GPU}"
 
 for LEVEL in ${LEVELS}; do
@@ -139,6 +148,10 @@ for LEVEL in ${LEVELS}; do
         EXTRA=()
         if [ "${RESET_EXPERIMENTS}" = "1" ]; then
             EXTRA+=(--reset_experiments)
+        fi
+        RUN_EXTRA=()
+        if [ "${SLEEP_MODE}" = "1" ]; then
+            RUN_EXTRA+=(--enable_sleep)
         fi
 
         echo "============================================================"
@@ -158,7 +171,7 @@ for LEVEL in ${LEVELS}; do
             --model_name "${MODEL_NAME}" \
             --parent_prompt_type kernelbench \
             --serving_backend vllm \
-            --enable_sleep \
+            ${RUN_EXTRA[@]+"${RUN_EXTRA[@]}"} \
             --online_service_url "http://localhost:${SERVER_PORT}/v1" \
             --tensor_parallel_size "${TENSOR_PARALLEL_SIZE}" \
             --max_model_len "${MAX_MODEL_LEN}" \
