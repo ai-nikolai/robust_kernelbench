@@ -132,21 +132,3 @@ def format_exception_string(exception_or_string, truncate: bool = True, max_leng
     if truncate and len(text) > max_length:
         text = text[: max_length - 3] + "..."
     return f"{type(exception_or_string)}({text})"
-
-
-def register_and_format_exception(
-    exception_type: str,
-    exception_msg: Exception | str,
-    metadata: dict,
-    verbose: bool = False,
-    truncate: bool = False,
-    max_length: int = 200,
-):
-    """Store an exception message in ``metadata`` and return it for the result row."""
-    text = str(exception_msg)
-    if truncate and len(text) > max_length:
-        text = text[: max_length - 3] + "..."
-    if verbose:
-        print(f"[Exception {exception_type}] {text}")
-    metadata[exception_type] = text
-    return metadata, text

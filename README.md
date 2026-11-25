@@ -205,6 +205,7 @@ python -m robust_kernelbench.evaluate_all \
 | `--num_correct_trials N` | `run_main`, `evaluate_all`, `evaluate_single` | independently seeded correctness trials; all must match (default 5) |
 | `--atol` / `--rtol` | `run_main`, `evaluate_all`, `evaluate_single` | explicit tolerances; default is chosen from the output dtype. `--atol 1e-2 --rtol 1e-2` reproduces the historical behaviour |
 | `--flush_l2` / `--no-flush_l2` | `run_main`, `evaluate_all`, `evaluate_single` | evict L2 before each timed trial (default: on) |
+| `--timeout_s` | `evaluate_single` / `eval_kernel_against_ref` | best-effort in-process timeout; `evaluate_all` keeps the authoritative subprocess timeout |
 | `--continue_on_error` | `run_main` | keep running remaining jobs after a failure (exit code still non-zero) |
 | `--compile {0,1,2}` | `run_main` | 0=skip, 1=parallel, 2=sequential |
 | `--log-level` | all | `DEBUG`/`INFO`/`WARNING`/... (logs go to stderr, tqdm keeps stdout) |

@@ -8,9 +8,12 @@
 #     --new_path experiments/exp_v3/trial_1/code/98__sample_0.py \
 #     --build_dir_new experiments/exp_v3/trial_1/kernel/98__sample__solution_kernel
 
+import contextlib
 import gc
 import os
+import signal
 import sys
+import threading
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -29,9 +32,8 @@ from robust_kernelbench.utils.utils import read_file
 from robust_kernelbench.utils.utils_data import KernelExecResult
 
 from robust_kernelbench.utils.utils_evaluate_common import (
-    register_and_format_exception,
     format_exception_string,
-    OutputCapture
+    OutputCapture,
 )
 
 from robust_kernelbench.utils.utils_compile import (
@@ -299,6 +301,77 @@ def is_cuda_error(exc: BaseException) -> bool:
     return any(marker.lower() in message for marker in CUDA_ERROR_MARKERS)
 
 
+class EvaluationTimeout(BaseException):
+    """Raised by the optional in-process evaluation timeout."""
+
+
+@contextlib.contextmanager
+def _time_limit(seconds: float | None):
+    """Best-effort SIGALRM timeout for direct callers of the evaluator.
+
+    ``evaluate_all`` still owns the authoritative per-kernel timeout via a
+    subprocess, because a CUDA driver hang cannot always be interrupted by a
+    Python signal.  This covers Python-level loops and is useful when
+    ``eval_kernel_against_ref`` is called directly.
+    """
+    if not seconds or seconds <= 0 or not hasattr(signal, "SIGALRM"):
+        yield
+        return
+    if threading.current_thread() is not threading.main_thread():
+        logger.warning("timeout_s is ignored outside the main thread")
+        yield
+        return
+
+    def handler(signum, frame):
+        raise EvaluationTimeout(f"evaluation exceeded {seconds}s")
+
+    previous = signal.signal(signal.SIGALRM, handler)
+    signal.setitimer(signal.ITIMER_REAL, float(seconds))
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def classify_error(exc: BaseException) -> str:
+    """Map an exception to the stable ``metadata['error_kind']`` vocabulary."""
+    if isinstance(exc, EvaluationTimeout):
+        return "timeout"
+    message = str(exc).lower()
+    if "out of memory" in message:
+        return "oom"
+    oom_type = getattr(torch.cuda, "OutOfMemoryError", ())
+    if oom_type and isinstance(exc, oom_type):
+        return "oom"
+    if any(marker in message for marker in ("illegal memory access", "device-side assert", "misaligned address")):
+        return "illegal_access"
+    if isinstance(exc, (SyntaxError,)):
+        return "compile"
+    return "runtime"
+
+
+def load_error_kind(exc: BaseException) -> str:
+    """Classify a ModelNew construction failure, keeping OOM/illegal precise."""
+    kind = classify_error(exc)
+    return kind if kind in {"oom", "illegal_access", "timeout"} else "load"
+
+
+def set_error(metadata: dict, kind: str, message) -> str:
+    """Set the stable error fields and return the human-readable message."""
+    text = format_exception_string(message)
+    metadata["error_kind"] = kind
+    metadata["error"] = text
+    return text
+
+
+def _contains_nonfinite(output: Any) -> bool:
+    for item in _as_output_sequence(output):
+        if isinstance(item, torch.Tensor) and not torch.isfinite(item).all():
+            return True
+    return False
+
+
 def _as_output_sequence(output: Any) -> list[Any]:
     """Normalize a model output (tensor, tuple or list) for comparison."""
     if isinstance(output, torch.Tensor):
@@ -325,6 +398,7 @@ def _compare_output_sequences(
     actual_items = _as_output_sequence(actual)
 
     if len(expected_items) != len(actual_items):
+        metadata["mismatch_index"] = None
         return False, (
             f"Output length mismatch: expected {len(expected_items)} value(s), "
             f"got {len(actual_items)}"
@@ -334,6 +408,8 @@ def _compare_output_sequences(
         prefix = "" if len(expected_items) == 1 else f"[output {index}] "
         if isinstance(expected_item, torch.Tensor) and isinstance(actual_item, torch.Tensor):
             if expected_item.shape != actual_item.shape:
+                metadata["mismatch_index"] = None
+                metadata["mismatch_output_index"] = index
                 return False, (
                     f"{prefix}Output shape mismatch: expected {expected_item.shape}, "
                     f"got {actual_item.shape}"
@@ -345,17 +421,28 @@ def _compare_output_sequences(
             metadata["tolerance_dtype"] = dtype_key(expected_item.dtype)
 
             if not torch.allclose(expected_item, actual_item, atol=trial_atol, rtol=trial_rtol):
-                max_diff = torch.max(torch.abs(expected_item - actual_item)).item()
-                avg_diff = torch.mean(torch.abs(expected_item - actual_item)).item()
+                difference = torch.abs(expected_item - actual_item)
+                max_diff = difference.max().item()
+                avg_diff = difference.mean().item()
+                relative = difference / torch.abs(expected_item).clamp_min(1e-12)
+                max_rel_diff = relative.max().item()
+                flat_index = int(difference.reshape(-1).argmax().item())
+
                 metadata.setdefault("max_difference", []).append(f"{max_diff:.6f}")
                 metadata.setdefault("avg_difference", []).append(f"{avg_diff:.6f}")
+                metadata["max_abs_diff"] = max_diff
+                metadata["max_rel_diff"] = max_rel_diff
+                metadata["mismatch_index"] = flat_index
+                metadata["mismatch_output_index"] = index
                 return False, (
-                    f"{prefix}Output mismatch: max difference is: {max_diff:.6f} "
+                    f"{prefix}Output mismatch: max_abs_diff={max_diff:.6g}, "
+                    f"max_rel_diff={max_rel_diff:.6g}, index={flat_index} "
                     f"(atol={trial_atol}, rtol={trial_rtol}, dtype={dtype_key(expected_item.dtype)})"
                 )
             continue
 
         if isinstance(expected_item, torch.Tensor) or isinstance(actual_item, torch.Tensor):
+            metadata["mismatch_index"] = None
             return False, f"{prefix}Output type mismatch: expected {type(expected_item)}, got {type(actual_item)}"
 
         try:
@@ -379,119 +466,143 @@ def run_and_check_correctness(
     device=None,
     atol=None,
     rtol=None,
-    ) -> KernelExecResult:
-    """
-    run the model and check correctness,
-    assume model already loaded and compiled (loaded and compiled in the caller)
-    this is all on GPU, requiring cuda device and transfer .cuda()
+) -> KernelExecResult:
+    """Run all correctness trials and return a structured verdict.
 
-    num_correct_trials: run the evalutation multiple times with (ideally) different random inputs to ensure correctness
-    atol/rtol: explicit tolerances; when None they are chosen from the output dtype
+    ``correctness_success`` means the check executed; ``correctness`` means the
+    outputs matched.  ``correctness_status`` is the unambiguous
+    ``pass | mismatch | error | not_run`` field.
     """
     if num_correct_trials < 1:
         raise ValueError("num_correct_trials must be >= 1")
 
     pass_count = 0
-    exception_str = ""
-    # Generate num_correct_trials seeds deterministically from the initial seed
+    trial_results: list[dict] = []
+    first_failure = None
+    first_kind = None
+    first_message = ""
+    first_trial = None
+    first_seed = None
+    first_context = {}
+
     torch.manual_seed(seed)
     correctness_trial_seeds = [
         torch.randint(0, 2**32 - 1, (1,)).item() for _ in range(num_correct_trials)
     ]
 
     with torch.no_grad():
-
         for trial in range(num_correct_trials):
-
             trial_seed = correctness_trial_seeds[trial]
             if verbose:
                 print(f"[Eval] Generating Random Input with seed {trial_seed}")
 
-            set_seed(trial_seed)
-            inputs = get_inputs_fn()
-            inputs = [
-                x.cuda(device=device) if isinstance(x, torch.Tensor) else x
-                for x in inputs
-            ]
-
-            set_seed(trial_seed)
-            model = original_model_instance.cuda(device=device)
-
-            set_seed(trial_seed)
-            model_new = new_model_instance.cuda(device=device)
-
-            output = model(*inputs)
-            torch.cuda.synchronize(device=device)
-            # ensure all GPU operations are completed before checking results
-
             try:
+                set_seed(trial_seed)
+                inputs = get_inputs_fn()
+                inputs = [
+                    x.cuda(device=device) if isinstance(x, torch.Tensor) else x
+                    for x in inputs
+                ]
+
+                set_seed(trial_seed)
+                model = original_model_instance.cuda(device=device)
+                set_seed(trial_seed)
+                model_new = new_model_instance.cuda(device=device)
+
+                output = model(*inputs)
+                torch.cuda.synchronize(device=device)
                 output_new = model_new(*inputs)
                 torch.cuda.synchronize(device=device)
 
                 matched, comparison_message = _compare_output_sequences(
                     output, output_new, atol=atol, rtol=rtol, metadata=metadata
                 )
-                if not matched:
-                    exception_str, metadata = register_and_format_exception(
-                        "correctness_issue", comparison_message, metadata
-                    )
-                    metadata["correctness_issue"] = "Output mismatch"
+                if matched:
+                    pass_count += 1
+                    trial_results.append({"trial": trial, "seed": trial_seed, "status": "pass"})
                     if verbose:
-                        print(f"[FAIL] trial {trial}: {comparison_message}")
-                    return KernelExecResult(
-                        compiled=True,
-                        correctness_success=True,
-                        correctness=False,
-                        metadata=metadata,
-                        main_error=format_exception_string(exception_str),
-                    )
+                        print(f"[PASS] trial {trial}: New Model matches Model")
+                    continue
 
-                pass_count += 1
+                kind = "nan" if _contains_nonfinite(output_new) else "mismatch"
+                trial_results.append(
+                    {
+                        "trial": trial,
+                        "seed": trial_seed,
+                        "status": "mismatch",
+                        "error_kind": kind,
+                        "error": comparison_message,
+                    }
+                )
+                if first_failure is None:
+                    first_failure = "mismatch"
+                    first_kind = kind
+                    first_message = comparison_message
+                    first_trial = trial
+                    first_seed = trial_seed
+                    first_context = {
+                        key: metadata.get(key)
+                        for key in ("atol", "rtol", "tolerance_dtype", "max_abs_diff", "max_rel_diff", "mismatch_index", "mismatch_output_index")
+                        if key in metadata
+                    }
                 if verbose:
-                    print(f"[PASS] trial {trial}: New Model matches Model")
-
+                    print(f"[FAIL] trial {trial}: {comparison_message}")
+            except EvaluationTimeout:
+                raise
             except Exception as e:  # noqa: BLE001 - kernel failures are measurements
-                logger.warning("correctness check failed: %s", e)
-                metadata, exception_str = register_and_format_exception(
-                    "runtime_error", e, metadata, truncate=True
+                kind = classify_error(e)
+                message = format_exception_string(e)
+                trial_results.append(
+                    {
+                        "trial": trial,
+                        "seed": trial_seed,
+                        "status": "error",
+                        "error_kind": kind,
+                        "error": message,
+                    }
                 )
-                return KernelExecResult(
-                    cuda_success=not is_cuda_error(e),
-                    compiled=True,
-                    correctness_success=False,
-                    correctness=False,
-                    metadata=metadata,
-                    main_error=format_exception_string(exception_str),
-                )
-                # break
+                if first_failure != "error":
+                    first_failure = "error"
+                    first_kind = kind
+                    first_message = message
+                    first_trial = trial
+                    first_seed = trial_seed
+                    first_context = {"cuda_success": not is_cuda_error(e)}
+                logger.warning("correctness check failed on trial %s: %s", trial, e)
+                break
 
-    if verbose:
-        print(
-            f"[Eval] Pass count: {pass_count}, num_correct_trials: {num_correct_trials}"
-        )
-
-    # put all the useful info here!
+    metadata["trial_results"] = trial_results
+    metadata["passed_trials"] = pass_count
     metadata["correctness_trials"] = f"({pass_count} / {num_correct_trials})"
 
-    if pass_count == num_correct_trials:
+    if first_failure is None:
         return KernelExecResult(
             compiled=True,
             correctness_success=True,
             correctness=True,
+            correctness_status="pass",
             metadata=metadata,
-            main_error=format_exception_string(exception_str),
-        )
-    else:
-        return KernelExecResult(
-            compiled=True,
-            correctness_success=True,
-            correctness=False,
-            metadata=metadata,
-            main_error=format_exception_string(exception_str),
         )
 
+    metadata.update(first_context)
+    metadata["trial"] = first_trial
+    metadata["seed"] = first_seed
+    message = set_error(metadata, first_kind, first_message)
+    status = "mismatch" if first_failure == "mismatch" else "error"
+    if status == "mismatch":
+        metadata["correctness_issue"] = message
+    return KernelExecResult(
+        cuda_success=metadata.get("cuda_success", True),
+        compiled=True,
+        correctness_success=status == "mismatch",
+        correctness=False,
+        correctness_status=status,
+        metadata=metadata,
+        main_error=message,
+    )
 
-def eval_kernel_against_ref(
+
+def _eval_kernel_against_ref(
     original_model_src: str,
     custom_model_src: str,
     seed_num: int = 42,
@@ -587,6 +698,7 @@ def eval_kernel_against_ref(
             print("[Eval] CUDA synchronize (Model compilation) successful...")
         except torch.AcceleratorError as e:
             print("[Eval] CUDA synchronize (Model compilation) failed.")
+            set_error(metadata, classify_error(e), e)
             metadata["compilation_error"] = e
             metadata["compilation_output"] = std_compile
 
@@ -597,10 +709,11 @@ def eval_kernel_against_ref(
                 cuda_success=False,
                 compiled=True,
                 runtime_success=True,
+                correctness_status="not_run",
                 metadata=metadata,
                 main_output=std_compile,
                 main_traceback=tmp_traceback if tmp_traceback else "",
-
+                main_error=format_exception_string(e),
             )  # skip further steps
     except Exception as e:
         print(
@@ -626,6 +739,7 @@ def eval_kernel_against_ref(
         else:
             if compilation_status=="compilation_error":
                 print("---")
+                set_error(metadata, "compile", e)
                 metadata["compilation_error"] = e
                 metadata["compilation_output"] = std_compile
 
@@ -637,13 +751,15 @@ def eval_kernel_against_ref(
                 return KernelExecResult(
                     compiled=False,
                     runtime_success=False,
+                    correctness_status="not_run",
                     metadata=metadata,
                     main_output=std_compile,
                     main_traceback=tmp_traceback if tmp_traceback else "",
-
+                    main_error=format_exception_string(e),
                 )  # skip further steps
             elif compilation_status=="runtime_error":
                 print("---2")
+                set_error(metadata, classify_error(e), e)
                 metadata["runtime_error"] = e
                 metadata["runtime_output"] = std_runtime
                 metadata["compilation_status"] = compilation_status
@@ -651,12 +767,12 @@ def eval_kernel_against_ref(
                 tmp_traceback = traceback.format_exc() #traceback.print_exc()
                 metadata["runtime_traceback"] = tmp_traceback
 
-
                 memory_cleanup(context, device)
 
                 return KernelExecResult(
                     compiled=True,
                     runtime_success=False,
+                    correctness_status="not_run",
                     metadata=metadata,
                     main_output=std_runtime,
                     main_error=format_exception_string(e),
@@ -683,6 +799,7 @@ def eval_kernel_against_ref(
                 print("[Eval] CUDA synchronize (Model loading) successful...")
             except torch.AcceleratorError as e:
                 print("[Eval] CUDA synchronize (Model loading) failed...")
+                set_error(metadata, load_error_kind(e), e)
                 metadata["execution_error"] = e
                 metadata["execution_output"] = exec_std_output
                 metadata["execution_status"] = "error_model_loading"
@@ -695,10 +812,11 @@ def eval_kernel_against_ref(
                     compiled=True,
                     runtime_success=True,
                     loading_success=True, #setting this as true... as the code worked...
+                    correctness_status="not_run",
                     metadata=metadata,
                     main_output=std_compile,
                     main_traceback=tmp_traceback if tmp_traceback else "",
-
+                    main_error=format_exception_string(e),
                 )  # skip further steps
 
             print("[Eval] New Model with Custom CUDA Kernel Loaded")
@@ -709,6 +827,7 @@ def eval_kernel_against_ref(
         # TODO: add metadata for runtime error e.g. error in launching kernel, illegal memory access, ...
         memory_cleanup(context, device)
 
+        set_error(metadata, load_error_kind(e), e)
         metadata["execution_error"] = e
         metadata["execution_output"] = exec_std_output
         metadata["execution_status"] = "error_model_loading"
@@ -724,6 +843,7 @@ def eval_kernel_against_ref(
             correctness_success=False,
             timing_success=False,
             correctness=False,
+            correctness_status="not_run",
             metadata=metadata,
             main_output=exec_std_output,
             main_traceback=tmp_traceback if tmp_traceback else "",
@@ -735,6 +855,7 @@ def eval_kernel_against_ref(
         )
         # No clean-up as it further causes errors...
 
+        set_error(metadata, load_error_kind(e), e)
         metadata["execution_error"] = e
         metadata["execution_output"] = exec_std_output
         metadata["execution_status"] = "error_model_loading"
@@ -750,6 +871,7 @@ def eval_kernel_against_ref(
             correctness_success=False,
             timing_success=False,
             correctness=False,
+            correctness_status="not_run",
             metadata=metadata,
             main_output=exec_std_output,
             main_traceback=tmp_traceback if tmp_traceback else "",
@@ -760,6 +882,7 @@ def eval_kernel_against_ref(
         print(init_inputs)
         print(e)
 
+        set_error(metadata, load_error_kind(e), e)
         metadata["execution_error"] = e
         metadata["execution_output"] = exec_std_output
         metadata["execution_status"] = "error_model_loading_2"
@@ -776,6 +899,7 @@ def eval_kernel_against_ref(
             correctness_success=False,
             timing_success=False,
             correctness=False,
+            correctness_status="not_run",
             metadata=metadata,
             main_output=exec_std_output,
             main_traceback=tmp_traceback if tmp_traceback else "",
@@ -807,13 +931,11 @@ def eval_kernel_against_ref(
     except torch.AcceleratorError as e:
         print(f"[Eval] Failed during run_and_check_correctness - function.... (TorchAcceleratorError){e}")
         # TODO: (maybe) add metadata for runtime error e.g. error in launching kernel, illegal memory access, ...
+        set_error(metadata, classify_error(e), e)
         metadata["correctness_execution_error"] = e
-        # metadata["execution_output"] = exec_std_output #TODO: this one here...
         metadata["correctness_execution_status"] = "error_correctness"
         tmp_traceback = traceback.format_exc() # traceback.print_exc()
         metadata["correctness_execution_traceback"] = tmp_traceback
-
-        # memory_cleanup(context, device)
 
         return KernelExecResult(
             cuda_success=False,
@@ -823,6 +945,7 @@ def eval_kernel_against_ref(
             correctness_success=False,
             timing_success=False,
             correctness=False,
+            correctness_status="error",
             metadata=metadata,
             main_output=format_exception_string(e),
             main_traceback = tmp_traceback if tmp_traceback else "",
@@ -831,8 +954,8 @@ def eval_kernel_against_ref(
     except Exception as e:
         print(f"[Eval] Failed during run_and_check_correctness - function.... (Other Exception){e}")
         # TODO: (maybe) add metadata for runtime error e.g. error in launching kernel, illegal memory access, ...
+        set_error(metadata, classify_error(e), e)
         metadata["correctness_execution_error"] = e
-        # metadata["execution_output"] = exec_std_output #TODO: this one here...
         metadata["correctness_execution_status"] = "error_correctness"
         tmp_traceback = traceback.format_exc() # traceback.print_exc()
         metadata["correctness_execution_traceback"] = tmp_traceback
@@ -846,6 +969,7 @@ def eval_kernel_against_ref(
             correctness_success=False,
             timing_success=False,
             correctness=False,
+            correctness_status="error",
             metadata=metadata,
             main_output=format_exception_string(e),
             main_traceback = tmp_traceback if tmp_traceback else "",
@@ -901,6 +1025,8 @@ def eval_kernel_against_ref(
         except torch.AcceleratorError as e:
             if verbose:
                 print(f"[Eval] Error in Measuring Performance (TorchAccelerator): {e}")
+            set_error(kernel_exec_result.metadata, classify_error(e), e)
+            kernel_exec_result.correctness_status = "pass"
             kernel_exec_result.metadata["error_during_performance"] = e
             kernel_exec_result.metadata["execution_status"] = "error_timing"
             kernel_exec_result.main_output=format_exception_string(e)
@@ -915,6 +1041,8 @@ def eval_kernel_against_ref(
         except Exception as e:
             if verbose:
                 print(f"[Eval] Error in Measuring Performance: {e}")
+            set_error(kernel_exec_result.metadata, classify_error(e), e)
+            kernel_exec_result.correctness_status = "pass"
             kernel_exec_result.metadata["error_during_performance"] = e
             kernel_exec_result.metadata["execution_status"] = "error_timing"
             kernel_exec_result.main_output=format_exception_string(e)
@@ -960,6 +1088,8 @@ def eval_kernel_against_ref(
         except Exception as e:
             if verbose:
                 print(f"[Eval] Error in Measuring Performance: {e}")
+            set_error(kernel_exec_result.metadata, classify_error(e), e)
+            kernel_exec_result.correctness_status = "pass"
             kernel_exec_result.metadata["error_during_performance_of_original"] = e
             kernel_exec_result.metadata["execution_status"] = "error_timing_original"
 
@@ -969,6 +1099,55 @@ def eval_kernel_against_ref(
     memory_cleanup(context, device)
 
     return kernel_exec_result
+
+
+def eval_kernel_against_ref(
+    original_model_src: str,
+    custom_model_src: str,
+    seed_num: int = 42,
+    num_correct_trials: int = 5,
+    num_perf_trials: int = 10,
+    verbose: bool = False,
+    measure_performance: bool = False,
+    build_dir: os.PathLike = None,
+    build_dir_new: os.PathLike = None,
+    device: torch.device = None,
+    atol: float | None = None,
+    rtol: float | None = None,
+    flush_l2: bool = True,
+    timeout_s: float | None = None,
+) -> KernelExecResult:
+    """Evaluate a kernel, optionally with an in-process timeout.
+
+    ``timeout_s`` is best effort: ``evaluate_all`` uses a subprocess timeout as
+    the authoritative guard against CUDA driver hangs.
+    """
+    try:
+        with _time_limit(timeout_s):
+            return _eval_kernel_against_ref(
+                original_model_src=original_model_src,
+                custom_model_src=custom_model_src,
+                seed_num=seed_num,
+                num_correct_trials=num_correct_trials,
+                num_perf_trials=num_perf_trials,
+                verbose=verbose,
+                measure_performance=measure_performance,
+                build_dir=build_dir,
+                build_dir_new=build_dir_new,
+                device=device,
+                atol=atol,
+                rtol=rtol,
+                flush_l2=flush_l2,
+            )
+    except EvaluationTimeout:
+        message = f"evaluation exceeded the {timeout_s}s in-process timeout"
+        metadata = {"error_kind": "timeout", "error": message, "execution_status": "timeout"}
+        return KernelExecResult(
+            cuda_success=False,
+            metadata=metadata,
+            correctness_status="error",
+            main_error=message,
+        )
 
 
 # Create a wrapper function for multiprocessing
@@ -983,6 +1162,7 @@ def eval_wrapper(
     atol=None,
     rtol=None,
     flush_l2=True,
+    timeout_s=None,
 ):
     return eval_kernel_against_ref(
         original_model_src = reference_src,
@@ -996,8 +1176,9 @@ def eval_wrapper(
         build_dir_new = build_dir_new,
         device = device, # have to run on GPU
         atol = atol,
-        rtol = rtol,
-        flush_l2 = flush_l2,
+        rtol=rtol,
+        flush_l2=flush_l2,
+        timeout_s=timeout_s,
     )
 
 def evaluate_single(
@@ -1021,6 +1202,7 @@ def evaluate_single(
     atol=None,
     rtol=None,
     flush_l2=True,
+    timeout_s=None,
     ):
     print(f"[Eval Main Func]\nbuild_dir_new:\t{build_dir_new}\nnew_path:\t{new_path}.")
 
@@ -1052,6 +1234,7 @@ def evaluate_single(
             atol=atol,
             rtol=rtol,
             flush_l2=flush_l2,
+            timeout_s=timeout_s,
         )
 
         logger.info("evaluation finished in %s", datetime.now() - start)
@@ -1115,6 +1298,12 @@ def get_args(argv=None):
     parser.add_argument("--problem_id", type=int, default=None, help="Problem ID")
     parser.add_argument("--sample_id", type=int, default=0, help="Sample ID")
     parser.add_argument("--trial", type=int, default=1, help="Which trial you are currently running...")
+    parser.add_argument(
+        "--timeout_s",
+        type=float,
+        default=None,
+        help="Best-effort in-process timeout (s); evaluate_all uses a subprocess timeout.",
+    )
     parser.add_argument("--log-level", type=str, default="INFO", help="Logging level (DEBUG/INFO/WARNING/...).")
 
     # TODO: add lora support
@@ -1145,6 +1334,7 @@ def cli() -> None:
         atol=args.atol,
         rtol=args.rtol,
         flush_l2=args.flush_l2,
+        timeout_s=args.timeout_s,
     )
     sys.exit(0 if ok else 1)
 

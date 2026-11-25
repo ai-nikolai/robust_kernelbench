@@ -71,10 +71,16 @@ precisely rather than as a single pass/fail:
 | `cuda_success` | no illegal memory access / CUDA fault was detected |
 | `correctness_success` | the correctness check itself ran to completion |
 | `correctness` | the outputs actually matched (see `metadata["atol"/"rtol"]`) |
+| `correctness_status` | unambiguous `pass` / `mismatch` / `error` / `not_run` |
 | `timing_success` | a timing measurement was produced |
 
 `metadata` also records the tolerance used, whether L2 flushing was on, and the
-`correctness_trials` pass count, so old and new runs can be compared honestly.
+`correctness_trials` pass count. On a failure it carries a stable
+`error_kind` (`compile`, `load`, `oom`, `illegal_access`, `timeout`,
+`mismatch`, `nan`, `runtime`) and a short `error` message. Mismatches also
+carry `max_abs_diff`, `max_rel_diff`, `mismatch_index`, `trial` and `seed`;
+`trial_results` records pass/mismatch/error for every attempted correctness
+trial.
 
 ### Column names in the aggregated tables
 

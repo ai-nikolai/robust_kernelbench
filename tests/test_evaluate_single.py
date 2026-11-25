@@ -163,6 +163,7 @@ def test_correct_mock_kernel_passes(cuda_device, tmp_path):
     assert result.loading_success is True
     assert result.correctness_success is True
     assert result.correctness is True
+    assert result.correctness_status == "pass"
     assert result.metadata["correctness_trials"] == "(2 / 2)"
 
 
@@ -172,7 +173,14 @@ def test_incorrect_mock_kernel_fails(cuda_device, tmp_path):
 
     assert result.correctness_success is True  # the check itself ran
     assert result.correctness is False  # ...and reported a mismatch
+    assert result.correctness_status == "mismatch"
     assert "Output mismatch" in (result.main_error or "")
+    assert "TypeError" not in (result.main_error or "")
+    assert result.metadata["error_kind"] == "mismatch"
+    assert "Output mismatch" in result.metadata["correctness_issue"]
+    assert result.metadata["max_abs_diff"] > 0
+    assert result.metadata["trial"] == 0
+    assert "seed" in result.metadata
 
 
 @pytest.mark.gpu

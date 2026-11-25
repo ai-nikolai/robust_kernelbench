@@ -180,6 +180,7 @@ def write_failure_result(
     reason,
     log_tail="",
     compiled=None,
+    error_kind="runtime",
 ):
     """Append an evaluation row for a kernel whose child produced none.
 
@@ -210,6 +211,8 @@ def write_failure_result(
         correctness_success=False,
         timing_success=False,
         correctness=False,
+        correctness_status="error",
+        metadata={"error_kind": error_kind, "error": reason},
         runtime=-1.0,
         runtime_stats={},
         runtime_original=-1.0,
@@ -237,6 +240,7 @@ def write_timeout_result(experiment_name, trial, problem_id, sample_id, timeout,
         reason=f"eval subprocess timed out after {timeout}s (process group killed)",
         log_tail=log_tail,
         compiled=True,
+        error_kind="timeout",
     )
 
 
