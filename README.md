@@ -309,9 +309,9 @@ GPU 0, lower memory fraction):
 GPU_MEM_UTIL=0.80 sbatch --gres=gpu:1 scripts/slurm_science_kb_5steps.sh
 ```
 
-The current job is queued as `1709409` (2 GPUs, split server/eval).
+The current job is queued as `1772525` (2 GPUs, split server/eval).
 
-The reference run is scheduled as Slurm job `1709409` on the `gpu` partition
+The reference run is scheduled as Slurm job `1772525` on the `gpu` partition
 (currently pending due to cluster priority).
 
 The script uses dataset revision `v0.1.0`, model `Qwen/Qwen3-Coder-30B-A3B-Instruct`,

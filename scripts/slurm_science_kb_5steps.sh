@@ -46,21 +46,32 @@ ENV_MODEL="${ENV_MODEL:-env_vllm30}"
 ENV_KB="${ENV_KB:-env_kb2}"
 SERVER_PORT="${SERVER_PORT:-30000}"
 SERVER_TIME_OUT_SECONDS="${SERVER_TIME_OUT_SECONDS:-3600}"
-# SLURM populates this from --gres=gpu:N.  Submit with `--gres=gpu:1` to run
-# the same job on one H200 (TP=1, server and eval co-located on GPU 0).
+# SLURM populates GPU_COUNT from --gres=gpu:N.
 GPU_COUNT="${GPU_COUNT:-${SLURM_GPUS_ON_NODE:-2}}"
 GPU_COUNT="${GPU_COUNT%%(*}"
-TENSOR_PARALLEL_SIZE="${TENSOR_PARALLEL_SIZE:-${GPU_COUNT}}"
-if [ "${GPU_COUNT}" -eq 1 ]; then
-    GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.80}"
-else
-    GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.85}"
+TENSOR_PARALLEL_SIZE="${TENSOR_PARALLEL_SIZE:-1}"
+
+# Respect the physical GPU ids assigned by Slurm.  Inside the job, CUDA device
+# indices are local to this list; overriding it with 0,1 could touch another
+# job's GPU on a shared node.
+ALLOCATED_GPUS="${CUDA_VISIBLE_DEVICES:-}"
+if [ -z "${ALLOCATED_GPUS}" ]; then
+    if [ "${GPU_COUNT}" -eq 1 ]; then ALLOCATED_GPUS="0"; else ALLOCATED_GPUS="0,1"; fi
 fi
-SERVER_GPU="${SERVER_GPU:-0}"
-EVAL_GPU="${EVAL_GPU:-0}"
-# SLEEP_MODE=1 co-locates eval with the server (single GPU: both on GPU 0).
-# SLEEP_MODE=0 keeps the server resident on SERVER_GPU and runs eval on EVAL_GPU.
-SLEEP_MODE="${SLEEP_MODE:-1}"
+IFS=',' read -r -a GPU_ARRAY <<< "${ALLOCATED_GPUS}"
+GPU_COUNT="${#GPU_ARRAY[@]}"
+SERVER_VISIBLE="${GPU_ARRAY[0]:-0}"
+EVAL_VISIBLE="${GPU_ARRAY[1]:-${GPU_ARRAY[0]:-0}}"
+
+if [ "${GPU_COUNT}" -eq 1 ]; then
+    # Single GPU: server and eval share the allocated GPU; sleep mode is required.
+    GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.80}"
+    SLEEP_MODE="${SLEEP_MODE:-1}"
+else
+    # Two GPUs: split server and eval so they never share a CUDA context.
+    GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.85}"
+    SLEEP_MODE="${SLEEP_MODE:-0}"
+fi
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-32768}"
 MAX_TOKENS="${MAX_TOKENS:-16384}"
 
@@ -75,12 +86,12 @@ source "${CONDA_SH}"
 conda activate "${ENV_MODEL}"
 
 if [ "${SLEEP_MODE}" = "1" ]; then
-    export CUDA_VISIBLE_DEVICES="$(seq -s, 0 $((GPU_COUNT - 1)))"
+    export CUDA_VISIBLE_DEVICES="${ALLOCATED_GPUS}"
     # vLLM 0.30 exposes /sleep and /wake_up only when the dev API routers are on.
     export VLLM_SERVER_DEV_MODE=1
     VLLM_EXTRA=(--enable-sleep-mode)
 else
-    export CUDA_VISIBLE_DEVICES="${SERVER_GPU}"
+    export CUDA_VISIBLE_DEVICES="${SERVER_VISIBLE}"
     VLLM_EXTRA=()
 fi
 setsid python3 -m vllm.entrypoints.openai.api_server \
@@ -131,8 +142,8 @@ wait_for_server || exit 1
 conda deactivate
 conda activate "${ENV_KB}"
 # Exactly one visible GPU for compile/eval.  In co-located mode the server is
-# asleep at this point; in split mode it stays resident on SERVER_GPU.
-export CUDA_VISIBLE_DEVICES="${EVAL_GPU}"
+# asleep at this point; in split mode it stays resident on the other GPU.
+export CUDA_VISIBLE_DEVICES="${EVAL_VISIBLE}"
 
 for LEVEL in ${LEVELS}; do
     for MODE in ${MODES}; do
