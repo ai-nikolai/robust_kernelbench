@@ -54,7 +54,7 @@ TENSOR_PARALLEL_SIZE="${TENSOR_PARALLEL_SIZE:-1}"
 # Respect the physical GPU ids assigned by Slurm.  Inside the job, CUDA device
 # indices are local to this list; overriding it with 0,1 could touch another
 # job's GPU on a shared node.
-ALLOCATED_GPUS="${CUDA_VISIBLE_DEVICES:-}"
+ALLOCATED_GPUS="${SLURM_JOB_GPUS:-${CUDA_VISIBLE_DEVICES:-}}"
 if [ -z "${ALLOCATED_GPUS}" ]; then
     if [ "${GPU_COUNT}" -eq 1 ]; then ALLOCATED_GPUS="0"; else ALLOCATED_GPUS="0,1"; fi
 fi
@@ -81,6 +81,9 @@ export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:T
 
 cd "${REPO_DIR}"
 mkdir -p logs
+
+echo "=== GPU allocation SLURM_JOB_GPUS=${SLURM_JOB_GPUS:-} CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-} -> server=${SERVER_VISIBLE} eval=${EVAL_VISIBLE} ==="
+nvidia-smi -L || true
 
 source "${CONDA_SH}"
 conda activate "${ENV_MODEL}"
