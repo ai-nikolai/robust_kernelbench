@@ -291,7 +291,7 @@ See `data/science_kernels/README.md` for the schema, provenance and upload steps
 The reference ScienceKernelBench run uses the full 22-task dataset across
 `level_1`, `level_2` and `level_3`:
 
-- local `Qwen/Qwen3-Coder-30B-A3B-Instruct` served with vLLM (1 or 2 H200s); the queued job uses 2 H200s: server TP=1 on GPU 0, evaluation on GPU 1;
+- local `Qwen/Qwen3-Coder-30B-A3B-Instruct` served with vLLM (1, 2 or 3 H200s); the queued job uses 3 H200s: server TP=2 on GPUs 0-1, evaluation on GPU 2;
 - evaluation co-located on GPU 0; the server sleeps between stages and the eval child sees only that one GPU;
 - two prompt families evaluated independently: `kernelbench` and `kb_multi_stage`;
 - baseline plus **five improvement rounds**, i.e. trials `1` through `6`;
@@ -310,9 +310,9 @@ GPU 0, lower memory fraction):
 GPU_MEM_UTIL=0.80 sbatch --gres=gpu:1 scripts/slurm_science_kb_5steps.sh
 ```
 
-The current job is queued as `1772525` (2 GPUs, split server/eval).
+The current job is queued as `1855663` (3 GPUs, old-style server/eval split).
 
-The reference run is scheduled as Slurm job `1772525` on the `gpu` partition
+The reference run is scheduled as Slurm job `1855663` on the `gpu` partition
 (currently pending due to cluster priority).
 
 The script uses dataset revision `v0.1.0`, model `Qwen/Qwen3-Coder-30B-A3B-Instruct`,

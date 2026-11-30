@@ -60,17 +60,29 @@ if [ -z "${ALLOCATED_GPUS}" ]; then
 fi
 IFS=',' read -r -a GPU_ARRAY <<< "${ALLOCATED_GPUS}"
 GPU_COUNT="${#GPU_ARRAY[@]}"
-SERVER_VISIBLE="${GPU_ARRAY[0]:-0}"
-EVAL_VISIBLE="${GPU_ARRAY[1]:-${GPU_ARRAY[0]:-0}}"
+SERVER_GPU_COUNT="${SERVER_GPU_COUNT:-1}"
 
 if [ "${GPU_COUNT}" -eq 1 ]; then
     # Single GPU: server and eval share the allocated GPU; sleep mode is required.
     GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.80}"
     SLEEP_MODE="${SLEEP_MODE:-1}"
+    SERVER_VISIBLE="${GPU_ARRAY[0]:-0}"
+    EVAL_VISIBLE="${GPU_ARRAY[0]:-0}"
 else
-    # Two GPUs: split server and eval so they never share a CUDA context.
+    # Multi-GPU: split server and eval so they never share a CUDA context.
     GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.85}"
     SLEEP_MODE="${SLEEP_MODE:-0}"
+    if [ "${SLEEP_MODE}" = "1" ]; then
+        SERVER_VISIBLE="${ALLOCATED_GPUS}"
+        EVAL_VISIBLE="${GPU_ARRAY[0]:-0}"
+    else
+        if [ $((SERVER_GPU_COUNT + 1)) -gt "${GPU_COUNT}" ]; then
+            echo "ERROR: SERVER_GPU_COUNT=${SERVER_GPU_COUNT} leaves no GPU for evaluation (GPU_COUNT=${GPU_COUNT})" >&2
+            exit 1
+        fi
+        SERVER_VISIBLE=$(IFS=,; echo "${GPU_ARRAY[*]:0:${SERVER_GPU_COUNT}}")
+        EVAL_VISIBLE="${GPU_ARRAY[${SERVER_GPU_COUNT}]}"
+    fi
 fi
 MAX_MODEL_LEN="${MAX_MODEL_LEN:-32768}"
 MAX_TOKENS="${MAX_TOKENS:-16384}"
