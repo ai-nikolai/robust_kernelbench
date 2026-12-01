@@ -112,6 +112,20 @@ exposes the allocated GPUs and the script mirrors the allocation. Use
 `source scripts/amd_env.sh 3` (or `KB_GPU=3`) only when you hold the whole node
 (e.g. `--gres=gpu:mi300x:8`) and want to pin one device.
 
+**Storage:** `/home` has a per-user quota of roughly 100 GB, which is not
+enough for a 30B checkpoint plus a container image. Use `/projects` (3 TB,
+world-writable, mounted on the GPU node) or the GPU node's `$TMPDIR` (412 GB).
+For the baseline we use:
+
+```bash
+export KB_HF_HOME=/projects/nr1713/rkb/hf          # model weights
+export APPTAINER_CACHEDIR=/projects/nr1713/rkb/apptainer
+# SIF: /projects/nr1713/rkb/containers/sglang-rocm724.sif
+```
+
+`KB_HF_HOME` is honoured by `scripts/amd_env.sh`; an explicitly exported
+`HF_HOME` always wins.
+
 There is no conda, no `module`, and no per-job scratch GRES on this cluster.
 The analysis extras (`matplotlib 3.11.2`, `seaborn 0.13.2`) were installed into
 `~/.venvs/env_kb2` so the analysis + test suite runs without a second venv.
@@ -173,9 +187,14 @@ canonical KernelBench protocol used by the paper scripts:
 MODEL_URL=http://host:30000/v1 MODEL_NAME=Qwen/Qwen3-Coder-30B-A3B-Instruct \
 VERSION=amd_base_L1 sbatch --gres=gpu:mi300x:1 scripts/slurm_amd_baseline_5round.sh
 
-# local vLLM (N-1 server GPUs, last GPU for evaluation)
+# local server (N-1 server GPUs, last GPU for evaluation; TP must divide heads)
 SERVER_VENV=/home/nr1713/.venvs/vllm_rocm MODEL_NAME=Qwen/Qwen3-Coder-30B-A3B-Instruct \
-VERSION=amd_base_L1 sbatch --gres=gpu:mi300x:4 scripts/slurm_amd_baseline_5round.sh
+VERSION=amd_base_L1 sbatch --gres=gpu:mi300x:3 scripts/slurm_amd_baseline_5round.sh
+
+# or an Apptainer image (the lmsysorg ROCm 7.24 MI300X image matches this stack)
+SERVER_IMAGE=$HOME/containers/sglang-rocm724.sif SERVER_STACK=sglang \
+MODEL_NAME=Qwen/Qwen3-Coder-30B-A3B-Instruct \
+VERSION=amd_base_L1 sbatch --gres=gpu:mi300x:3 scripts/slurm_amd_baseline_5round.sh
 
 # plumbing dry run: 2 problems, 2 rounds, no real model
 # (tests/fake_openai_server.py + MODEL_URL, NUM_ITEMS=2 TRIAL_ROUNDS=2)
@@ -184,6 +203,14 @@ VERSION=amd_base_L1 sbatch --gres=gpu:mi300x:4 scripts/slurm_amd_baseline_5round
 Results land in
 `experiments/exp_local_L1_<VERSION>_<model>_kernelbench_API1/trial_{1..5}/`.
 Round 1 is the one-shot baseline; rounds 2–5 are the multi-stage repairs.
+
+Per-trial numbers (correct for subsets, unlike the upstream `*_global` columns
+which assume 100 problems):
+
+```bash
+python scripts/amd_baseline_summary.py experiments/exp_local_L1_<VERSION>_* \
+  --csv analysis_output/<VERSION>_summary.csv
+```
 
 ---
 
