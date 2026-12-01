@@ -130,9 +130,16 @@ else
       echo "[baseline] ERROR: SERVER_IMAGE set but apptainer is not available" >&2
       exit 2
     }
+    BINDS=(--bind "${HOME}:${HOME}")
+    if [ -d /projects ]; then
+      BINDS+=(--bind "/projects:/projects")
+    fi
+    if [ -d "${TMPDIR:-/tmp}" ]; then
+      BINDS+=(--bind "${TMPDIR:-/tmp}:${TMPDIR:-/tmp}")
+    fi
     SERVER_LAUNCH=(
       apptainer exec --rocm
-      --bind "${HOME}:${HOME}"
+      "${BINDS[@]}"
       --env "HIP_VISIBLE_DEVICES=${SERVER_GPUS}"
       --env "HF_HOME=${HF_HOME:-$HOME/.cache/huggingface}"
       --env "PYTORCH_ROCM_ARCH=${PYTORCH_ROCM_ARCH}"

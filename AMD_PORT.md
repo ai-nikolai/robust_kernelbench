@@ -176,7 +176,29 @@ VERSION=amd_v1 LEVEL=1 JOBS="1 1 kernelbench" sbatch scripts/slurm_amd_pipeline.
 ```
 
 For a locally served model, install a ROCm-capable vLLM/SGLang in a **separate**
-venv (it pins its own torch), start it on one GPU, and pass
+venv (it pins its own torch), or use an Apptainer image. The lmsysorg image
+matching this cluster is `lmsysorg/sglang:v1.0.0-rocm724-mi30x` (ROCm 7.24,
+MI300X); it lives at:
+
+```bash
+/projects/nr1713/rkb/containers/sglang-rocm724.sif
+```
+
+Pull it with the cache **and build temp** on `/projects` (the login node's
+`/tmp` is too small, and home has a quota):
+
+```bash
+export APPTAINER_CACHEDIR=/projects/nr1713/rkb/apptainer
+export APPTAINER_TMPDIR=/projects/nr1713/rkb/tmp
+apptainer pull --force /projects/nr1713/rkb/containers/sglang-rocm724.sif \
+  docker://lmsysorg/sglang:v1.0.0-rocm724-mi30x
+```
+
+`slurm_amd_baseline_5round.sh` supports this directly with
+`SERVER_IMAGE=... SERVER_STACK=sglang`; it binds `$HOME`, `/projects` and
+`$TMPDIR` into the container and runs `python -m sglang.launch_server`.
+
+For a venv instead, start the server on one GPU and pass
 `KB_MODEL_URL=http://localhost:30000/v1 SERVING_BACKEND=vllm`.
 
 **5-round baseline** (trial 1 `kernelbench`, trials 2–5 `kb_multi_stage`), the
