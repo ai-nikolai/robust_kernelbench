@@ -8,12 +8,16 @@
 #     --new_path experiments/exp_v3/trial_1/code/98__sample_0.py \
 #     --build_dir_new experiments/exp_v3/trial_1/kernel/98__sample__solution_kernel
 
+import ast
 import contextlib
+import difflib
 import gc
+import io
 import os
 import signal
 import sys
 import threading
+import tokenize
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -233,11 +237,15 @@ def get_timing_stats(elapsed_times: list[float], device: torch.device = None) ->
         all timing are in ms
     """
 
+    mean = float(np.mean(elapsed_times))
     stats = {
-        "mean": float(f"{np.mean(elapsed_times):.3g}"),
-        "std": float(f"{np.std(elapsed_times):.3g}"),
-        "min": float(f"{np.min(elapsed_times):.3g}"),
-        "max": float(f"{np.max(elapsed_times):.3g}"),
+        # Keep raw floats: runtimes and speedups must not be computed from
+        # display-rounded values.  The *_display fields are for humans only.
+        "mean": mean,
+        "mean_display": float(f"{mean:.3g}"),
+        "std": float(np.std(elapsed_times)),
+        "min": float(np.min(elapsed_times)),
+        "max": float(np.max(elapsed_times)),
         "num_trials": len(elapsed_times),
     }
 
@@ -246,6 +254,11 @@ def get_timing_stats(elapsed_times: list[float], device: torch.device = None) ->
         stats["device"] = str(device)  # for debugging
 
     return stats
+
+
+def is_improved(runtime: float, runtime_original: float, epsilon: float = 0.02) -> bool:
+    """Whether a correct kernel beats the reference by at least ``epsilon``."""
+    return runtime > 0 and runtime_original > 0 and (runtime_original / runtime) >= (1.0 + epsilon)
 
 
 def memory_cleanup(curr_context: dict|Any=None, device: torch.device=None, custom_string: str="", verbose: bool=False):
@@ -370,6 +383,56 @@ def _contains_nonfinite(output: Any) -> bool:
         if isinstance(item, torch.Tensor) and not torch.isfinite(item).all():
             return True
     return False
+
+
+def _normalize_source(source: str) -> str:
+    """Remove comments, formatting and blank lines for copy comparison."""
+    try:
+        tokens = tokenize.generate_tokens(io.StringIO(source).readline)
+        ignored = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING, tokenize.ENDMARKER}
+        return " ".join(token.string for token in tokens if token.type not in ignored)
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return " ".join(source.split())
+
+
+def _looks_like_semantic_copy(source: str) -> bool:
+    """Detect ``ModelNew = Model`` or ``class ModelNew(Model): pass``."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets = [target.id for target in node.targets if isinstance(target, ast.Name)]
+            if "ModelNew" in targets and isinstance(node.value, ast.Name) and node.value.id == "Model":
+                return True
+        if isinstance(node, ast.ClassDef) and node.name == "ModelNew":
+            bases = [base.id for base in node.bases if isinstance(base, ast.Name)]
+            body = [
+                item
+                for item in node.body
+                if not (isinstance(item, ast.Expr) and isinstance(item.value, ast.Constant) and isinstance(item.value.value, str))
+            ]
+            if "Model" in bases and all(isinstance(item, ast.Pass) for item in body):
+                return True
+    return False
+
+
+def detect_reference_copy(reference_src: str, custom_src: str) -> tuple[str | None, float]:
+    """Return ``(copy_kind, source_similarity)`` without affecting correctness.
+
+    ``copy_kind`` is ``"exact"`` for a comment/whitespace-normalised match,
+    ``"semantic"`` for an AST-level alias/subclass, and ``None`` otherwise.
+    """
+    normalized_reference = _normalize_source(reference_src)
+    normalized_custom = _normalize_source(custom_src)
+    similarity = difflib.SequenceMatcher(None, normalized_reference, normalized_custom).ratio()
+    if normalized_reference == normalized_custom:
+        return "exact", 1.0
+    if _looks_like_semantic_copy(custom_src):
+        return "semantic", similarity
+    return None, similarity
 
 
 def _as_output_sequence(output: Any) -> list[Any]:
@@ -616,6 +679,7 @@ def _eval_kernel_against_ref(
     atol: float | None = None,
     rtol: float | None = None,
     flush_l2: bool = True,
+    improvement_epsilon: float = 0.02,
     ) -> KernelExecResult:
     """
     Evaluate the custom kernel against the original model
@@ -644,6 +708,7 @@ def _eval_kernel_against_ref(
         device = torch.cuda.current_device()
     torch.cuda.set_device(device)
 
+    copy_kind, source_similarity = detect_reference_copy(original_model_src, custom_model_src)
     context = {}
 
     if verbose:
@@ -673,7 +738,13 @@ def _eval_kernel_against_ref(
     if verbose:
         print("[Eval] Loading and Compiling New Model with Custom CUDA Kernel")
 
-    metadata = {"device": str(device), "execution_status": None}
+    metadata = {
+        "device": str(device),
+        "execution_status": None,
+        "copy_kind": copy_kind,
+        "source_similarity": source_similarity,
+        "improvement_epsilon": improvement_epsilon,
+    }
 
     # this is where compilation happens
     compilation_output = False
@@ -1096,6 +1167,19 @@ def _eval_kernel_against_ref(
     if custom_timing_success and kernel_exec_result.metadata.get("execution_status") is None:
         kernel_exec_result.metadata["execution_status"] = "success"
 
+    kernel_exec_result.is_reference_copy = copy_kind
+    kernel_exec_result.source_similarity = source_similarity
+    if (
+        kernel_exec_result.correctness
+        and kernel_exec_result.runtime > 0
+        and kernel_exec_result.runtime_original > 0
+    ):
+        speedup = kernel_exec_result.runtime_original / kernel_exec_result.runtime
+        kernel_exec_result.metadata["speedup"] = speedup
+        kernel_exec_result.improved = is_improved(
+            kernel_exec_result.runtime, kernel_exec_result.runtime_original, improvement_epsilon
+        )
+
     memory_cleanup(context, device)
 
     return kernel_exec_result
@@ -1116,6 +1200,7 @@ def eval_kernel_against_ref(
     rtol: float | None = None,
     flush_l2: bool = True,
     timeout_s: float | None = None,
+    improvement_epsilon: float = 0.02,
 ) -> KernelExecResult:
     """Evaluate a kernel, optionally with an in-process timeout.
 
@@ -1138,6 +1223,7 @@ def eval_kernel_against_ref(
                 atol=atol,
                 rtol=rtol,
                 flush_l2=flush_l2,
+                improvement_epsilon=improvement_epsilon,
             )
     except EvaluationTimeout:
         message = f"evaluation exceeded the {timeout_s}s in-process timeout"
@@ -1163,6 +1249,7 @@ def eval_wrapper(
     rtol=None,
     flush_l2=True,
     timeout_s=None,
+    improvement_epsilon=0.02,
 ):
     return eval_kernel_against_ref(
         original_model_src = reference_src,
@@ -1179,6 +1266,7 @@ def eval_wrapper(
         rtol=rtol,
         flush_l2=flush_l2,
         timeout_s=timeout_s,
+        improvement_epsilon=improvement_epsilon,
     )
 
 def evaluate_single(
@@ -1203,6 +1291,7 @@ def evaluate_single(
     rtol=None,
     flush_l2=True,
     timeout_s=None,
+    improvement_epsilon=0.02,
     ):
     print(f"[Eval Main Func]\nbuild_dir_new:\t{build_dir_new}\nnew_path:\t{new_path}.")
 
@@ -1235,6 +1324,7 @@ def evaluate_single(
             rtol=rtol,
             flush_l2=flush_l2,
             timeout_s=timeout_s,
+            improvement_epsilon=improvement_epsilon,
         )
 
         logger.info("evaluation finished in %s", datetime.now() - start)
@@ -1304,6 +1394,12 @@ def get_args(argv=None):
         default=None,
         help="Best-effort in-process timeout (s); evaluate_all uses a subprocess timeout.",
     )
+    parser.add_argument(
+        "--improvement_epsilon",
+        type=float,
+        default=0.02,
+        help="Minimum relative speedup to mark a correct kernel improved (default 0.02).",
+    )
     parser.add_argument("--log-level", type=str, default="INFO", help="Logging level (DEBUG/INFO/WARNING/...).")
 
     # TODO: add lora support
@@ -1335,6 +1431,7 @@ def cli() -> None:
         rtol=args.rtol,
         flush_l2=args.flush_l2,
         timeout_s=args.timeout_s,
+        improvement_epsilon=args.improvement_epsilon,
     )
     sys.exit(0 if ok else 1)
 

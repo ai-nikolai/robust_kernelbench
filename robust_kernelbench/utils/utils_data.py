@@ -33,6 +33,9 @@ class KernelExecResult(BaseModel):
     timing_success: bool = False #whether measuring timing was successfully executed
     correctness: bool = False #whether the output is actually correct.
     correctness_status: str = "not_run" #pass | mismatch | error | not_run
+    is_reference_copy: str | None = None #exact | semantic | None
+    source_similarity: float | None = None #normalised 0..1 source similarity
+    improved: bool = False #speedup >= 1 + improvement_epsilon
     metadata: dict = {}
     runtime: float = -1.0  # in us, only recorded if we decide to measure performance
     runtime_stats: dict = {}  # only recorded if we decide to measure performance

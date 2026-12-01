@@ -73,6 +73,9 @@ precisely rather than as a single pass/fail:
 | `correctness` | the outputs actually matched (see `metadata["atol"/"rtol"]`) |
 | `correctness_status` | unambiguous `pass` / `mismatch` / `error` / `not_run` |
 | `timing_success` | a timing measurement was produced |
+| `is_reference_copy` | `exact` / `semantic` / `None` source-copy flag |
+| `source_similarity` | normalised source similarity in `[0, 1]` |
+| `improved` | correct and at least `1 + improvement_epsilon` faster |
 
 `metadata` also records the tolerance used, whether L2 flushing was on, and the
 `correctness_trials` pass count. On a failure it carries a stable
@@ -80,7 +83,9 @@ precisely rather than as a single pass/fail:
 `mismatch`, `nan`, `runtime`) and a short `error` message. Mismatches also
 carry `max_abs_diff`, `max_rel_diff`, `mismatch_index`, `trial` and `seed`;
 `trial_results` records pass/mismatch/error for every attempted correctness
-trial.
+trial. Timing values are stored as raw milliseconds; `runtime_stats["mean_display"]`
+is display-only, and speedups are computed from the raw `mean` so near-parity
+results are not rounded to `1.000`.
 
 ### Column names in the aggregated tables
 

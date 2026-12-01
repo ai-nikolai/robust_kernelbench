@@ -60,6 +60,7 @@ def build_evaluate_single_command(
     atol=None,
     rtol=None,
     flush_l2=True,
+    improvement_epsilon=0.02,
     log_level=None,
 ):
     """Build the argv for one isolated ``python -m robust_kernelbench.evaluate_single``.
@@ -85,6 +86,7 @@ def build_evaluate_single_command(
         # Correctness / timing policy
         "--num_correct_trials", f"{num_correct_trials}",
         "--num_perf_trials", f"{num_perf_trials}",
+        "--improvement_epsilon", f"{improvement_epsilon}",
     ]
 
     # Only forward explicit tolerances; otherwise evaluate_single applies its dtype policy.
@@ -269,6 +271,7 @@ def eval_main_loop(
     flush_l2=True,
     timeout=600,
     eval_mem_gb=64,
+    improvement_epsilon=0.02,
     log_level=None,
     ):
     """Main Eval Loop"""
@@ -344,6 +347,7 @@ def eval_main_loop(
                     atol=atol,
                     rtol=rtol,
                     flush_l2=flush_l2,
+                    improvement_epsilon=improvement_epsilon,
                     log_level=log_level,
                 )
                 # kwargs = {
@@ -507,6 +511,12 @@ def get_args(argv=None):
         default=True,
         help="Evict L2 before each timed trial (default: on).",
     )
+    parser.add_argument(
+        "--improvement_epsilon",
+        type=non_negative_float,
+        default=0.02,
+        help="Minimum relative speedup to mark a correct kernel improved.",
+    )
     parser.add_argument("--timeout", type=positive_int, default=600, help="Per-kernel eval timeout (s).")
     parser.add_argument(
         "--eval_mem_gb",
@@ -574,6 +584,7 @@ def main(argv=None) -> int:
             flush_l2=args.flush_l2,
             timeout=args.timeout,
             eval_mem_gb=args.eval_mem_gb,
+            improvement_epsilon=args.improvement_epsilon,
             log_level=args.log_level,
         )
         logger.info("done with evaluate all")

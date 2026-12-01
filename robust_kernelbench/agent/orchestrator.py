@@ -130,6 +130,7 @@ class PipelineConfig:
     # Evaluation policy
     num_correct_trials: int = 5
     num_perf_trials: int = 3
+    improvement_epsilon: float = 0.02
     atol: float | None = None
     rtol: float | None = None
     flush_l2: bool = True
@@ -327,6 +328,8 @@ def build_evaluate_command(config: PipelineConfig, job: JobSpec, experiment_name
         str(config.num_correct_trials),
         "--num_perf_trials",
         str(config.num_perf_trials),
+        "--improvement_epsilon",
+        str(config.improvement_epsilon),
         "--timeout",
         str(config.eval_timeout),
         "--eval_mem_gb",
@@ -688,6 +691,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--num_perf_trials", type=positive_int, default=3, help="Performance trials per kernel"
     )
     parser.add_argument(
+        "--improvement_epsilon",
+        type=non_negative_float,
+        default=0.02,
+        help="Minimum relative speedup to mark a corrected kernel improved.",
+    )
+    parser.add_argument(
         "--atol",
         type=float,
         default=None,
@@ -768,6 +777,7 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         num_procs=args.num_procs,
         num_correct_trials=args.num_correct_trials,
         num_perf_trials=args.num_perf_trials,
+        improvement_epsilon=args.improvement_epsilon,
         atol=args.atol,
         rtol=args.rtol,
         flush_l2=args.flush_l2,

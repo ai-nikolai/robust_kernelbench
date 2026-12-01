@@ -122,6 +122,19 @@ class ModelNew(nn.Module):
         return a - b
 '''
 
+COPY_KERNEL_SRC = '''
+import torch
+import torch.nn as nn
+
+
+class Model(nn.Module):
+    def forward(self, a, b):
+        return a + b
+
+
+ModelNew = Model
+'''
+
 
 @pytest.fixture
 def cuda_device():
@@ -164,6 +177,8 @@ def test_correct_mock_kernel_passes(cuda_device, tmp_path):
     assert result.correctness_success is True
     assert result.correctness is True
     assert result.correctness_status == "pass"
+    assert result.is_reference_copy is None
+    assert result.metadata["copy_kind"] is None
     assert result.metadata["correctness_trials"] == "(2 / 2)"
 
 
@@ -218,3 +233,13 @@ def test_performance_without_flush_is_also_supported(cuda_device, tmp_path):
 
     assert result.timing_success is True
     assert result.metadata["flush_l2"] is False
+
+
+@pytest.mark.gpu
+def test_semantic_reference_copy_is_flagged(cuda_device, tmp_path):
+    result = _evaluate(COPY_KERNEL_SRC, cuda_device, tmp_path)
+
+    assert result.correctness is True
+    assert result.is_reference_copy == "semantic"
+    assert result.metadata["copy_kind"] == "semantic"
+    assert 0.0 <= result.source_similarity <= 1.0
