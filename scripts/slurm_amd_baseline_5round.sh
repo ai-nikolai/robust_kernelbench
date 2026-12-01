@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=rkb_amd_5round
-#SBATCH --output=logs/amd_5round_%j.out
-#SBATCH --error=logs/amd_5round_%j.err
+#SBATCH --output=/home/nr1713/robust_kernelbench-v2/logs/amd_5round_%j.out
+#SBATCH --error=/home/nr1713/robust_kernelbench-v2/logs/amd_5round_%j.err
+#SBATCH --chdir=/home/nr1713/robust_kernelbench-v2
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:mi300x:3
 #SBATCH --time=2-00:00:00
@@ -46,7 +47,7 @@
 #   SERVER_EXTRA_ARGS  extra server flags, e.g. "--trust-remote-code"
 set -uo pipefail
 
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
+cd "${ROBUST_KERNELBENCH_ROOT:-/home/nr1713/robust_kernelbench-v2}"
 # shellcheck disable=SC1091
 source scripts/amd_env.sh
 

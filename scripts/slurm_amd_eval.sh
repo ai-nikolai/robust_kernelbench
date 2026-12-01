@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=rkb_amd_eval
-#SBATCH --output=logs/amd_eval_%j.out
-#SBATCH --error=logs/amd_eval_%j.err
+#SBATCH --output=/home/nr1713/robust_kernelbench-v2/logs/amd_eval_%j.out
+#SBATCH --error=/home/nr1713/robust_kernelbench-v2/logs/amd_eval_%j.err
+#SBATCH --chdir=/home/nr1713/robust_kernelbench-v2
 #SBATCH --partition=gpu
 #SBATCH --gres=gpu:mi300x:1
 #SBATCH --time=12:00:00
@@ -25,7 +26,7 @@
 #   NUM_CORRECT_TRIALS (5) NUM_PERF_TRIALS (3) EVAL_TIMEOUT (600) EVAL_MEM_GB (64)
 set -uo pipefail
 
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
+cd "${ROBUST_KERNELBENCH_ROOT:-/home/nr1713/robust_kernelbench-v2}"
 # shellcheck disable=SC1091
 source scripts/amd_env.sh
 

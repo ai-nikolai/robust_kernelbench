@@ -78,6 +78,7 @@ Two behaviour changes you should know about (both bug fixes, not contract change
 | `tests/amd_smoke_matrix.py` (new) | the GPU smoke matrix (7 cases) |
 | `tests/amd_eval_all_integration.py` (new) | real-CLI compile -> sharded evaluate -> resume check |
 | `tests/fake_openai_server.py` (new) | offline OpenAI-compatible stub for generation/plumbing dry runs |
+| `tests/simple_hf_openai_server.py` (new) | tiny transformers-backed OpenAI server for a quick real-model check (e.g. Qwen3-0.6B) |
 | `tests/test_rocm_bootstrap.py`, `tests/test_amd_port.py` (new) | unit tests (CPU-safe parts + GPU-guarded parts) |
 
 Design rule: **explicit environment always wins**. `configure_rocm_env()` only
@@ -93,6 +94,10 @@ cd /home/nr1713/robust_kernelbench-v2
 source scripts/amd_env.sh            # optional arg: GPU index, e.g. 1
 rkb_env                              # torch/ROCm/device summary (needs a GPU node)
 ```
+
+The AMD Slurm scripts pin their working directory with `#SBATCH --chdir` (and
+honour `ROBUST_KERNELBENCH_ROOT`), so results always land in this checkout's
+`experiments/` regardless of where `sbatch` was invoked.
 
 `scripts/amd_env.sh` sets:
 
@@ -198,7 +203,18 @@ apptainer pull --force /projects/nr1713/rkb/containers/sglang-rocm724.sif \
   docker://lmsysorg/sglang:v1.0.0-rocm724-mi30x
 ```
 
-`slurm_amd_baseline_5round.sh` supports this directly with
+A vLLM alternative (ROCm 7.0 user-space, compatible with the 7.2.4 driver) is
+`rocm/vllm:rocm7.0.0_vllm_0.11.1_20251103`; point `SERVER_IMAGE` at its SIF and
+leave `SERVER_STACK=vllm`.
+
+For a quick "is any LLM answering?" check without vLLM/SGLang:
+
+```bash
+python tests/simple_hf_openai_server.py --model Qwen/Qwen3-0.6B --port 30127
+curl -s localhost:30127/v1/models
+```
+
+`slurm_amd_baseline_5round.sh` supports the container directly with
 `SERVER_IMAGE=... SERVER_STACK=sglang`; it binds `$HOME`, `/projects` and
 `$TMPDIR` into the container and runs `python -m sglang.launch_server`.
 
