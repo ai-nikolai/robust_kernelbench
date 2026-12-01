@@ -45,6 +45,7 @@
 #   SERVER_PORT     30000
 #   SERVER_WAIT     3600 (seconds)
 #   SERVER_EXTRA_ARGS  extra server flags, e.g. "--trust-remote-code"
+#   EVAL_GPU        external mode only: GPU index for the evaluator (default: first)
 set -uo pipefail
 
 cd "${ROBUST_KERNELBENCH_ROOT:-/home/nr1713/robust_kernelbench-v2}"
@@ -108,7 +109,8 @@ trap cleanup EXIT
 
 if [ -n "${MODEL_URL:-}" ]; then
   # --- A. external endpoint: the orchestrator only needs one GPU -----------
-  export HIP_VISIBLE_DEVICES="${ALLOC[0]}"
+  # EVAL_GPU lets an external server keep another GPU in the allocation.
+  export HIP_VISIBLE_DEVICES="${EVAL_GPU:-${ALLOC[0]}}"
   unset ROCR_VISIBLE_DEVICES
   URL="${MODEL_URL%/}"
   case "${URL}" in
@@ -138,14 +140,25 @@ else
     if [ -d "${TMPDIR:-/tmp}" ]; then
       BINDS+=(--bind "${TMPDIR:-/tmp}:${TMPDIR:-/tmp}")
     fi
-    SERVER_LAUNCH=(
-      apptainer exec --rocm
-      "${BINDS[@]}"
+    SERVER_ENVS=(
       --env "HIP_VISIBLE_DEVICES=${SERVER_GPUS}"
       --env "HF_HOME=${HF_HOME:-$HOME/.cache/huggingface}"
       --env "PYTORCH_ROCM_ARCH=${PYTORCH_ROCM_ARCH}"
       --env "TOKENIZERS_PARALLELISM=false"
       --env "HF_HUB_ENABLE_HF_TRANSFER=${HF_HUB_ENABLE_HF_TRANSFER:-0}"
+    )
+    # Pass through ROCm/vLLM tuning switches when the launcher sets them.
+    # VLLM_ROCM_USE_AITER=0 is the known workaround for aiter's JIT MoE build
+    # failing to import on this node (ModuleNotFoundError for module_moe_ck*).
+    for var in VLLM_ROCM_USE_AITER VLLM_USE_AITER VLLM_ROCM_USE_AITER_MOE NCCL_DEBUG; do
+      if [ -n "${!var:-}" ]; then
+        SERVER_ENVS+=(--env "$var=${!var}")
+      fi
+    done
+    SERVER_LAUNCH=(
+      apptainer exec --rocm
+      "${BINDS[@]}"
+      "${SERVER_ENVS[@]}"
       "${SERVER_IMAGE}"
       python
     )

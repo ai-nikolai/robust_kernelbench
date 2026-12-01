@@ -205,7 +205,11 @@ apptainer pull --force /projects/nr1713/rkb/containers/sglang-rocm724.sif \
 
 A vLLM alternative (ROCm 7.0 user-space, compatible with the 7.2.4 driver) is
 `rocm/vllm:rocm7.0.0_vllm_0.11.1_20251103`; point `SERVER_IMAGE` at its SIF and
-leave `SERVER_STACK=vllm`.
+leave `SERVER_STACK=vllm`. On this node vLLM's aiter fast path is broken
+(`ModuleNotFoundError: aiter.jit.module_moe_ck2stages_*` during engine init),
+so export `VLLM_ROCM_USE_AITER=0`; the script forwards it into the container.
+With that, Qwen3-Coder-30B-A3B serves on one MI300X (ready ~120 s,
+~19 tok/s single stream steady state) using `SERVER_EXTRA_ARGS="--enforce-eager"`.
 
 For a quick "is any LLM answering?" check without vLLM/SGLang:
 
