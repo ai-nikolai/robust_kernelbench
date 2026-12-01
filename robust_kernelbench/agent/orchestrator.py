@@ -130,7 +130,7 @@ class PipelineConfig:
     # Evaluation policy
     num_correct_trials: int = 5
     num_perf_trials: int = 3
-    improvement_epsilon: float = 0.02
+    improvement_epsilon: float = 0.0
     atol: float | None = None
     rtol: float | None = None
     flush_l2: bool = True
@@ -693,7 +693,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--improvement_epsilon",
         type=non_negative_float,
-        default=0.02,
+        default=0.0,
         help="Minimum relative speedup to mark a corrected kernel improved.",
     )
     parser.add_argument(

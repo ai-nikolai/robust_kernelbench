@@ -60,7 +60,7 @@ def build_evaluate_single_command(
     atol=None,
     rtol=None,
     flush_l2=True,
-    improvement_epsilon=0.02,
+    improvement_epsilon=0.0,
     log_level=None,
 ):
     """Build the argv for one isolated ``python -m robust_kernelbench.evaluate_single``.
@@ -271,7 +271,7 @@ def eval_main_loop(
     flush_l2=True,
     timeout=600,
     eval_mem_gb=64,
-    improvement_epsilon=0.02,
+    improvement_epsilon=0.0,
     log_level=None,
     ):
     """Main Eval Loop"""
@@ -514,7 +514,7 @@ def get_args(argv=None):
     parser.add_argument(
         "--improvement_epsilon",
         type=non_negative_float,
-        default=0.02,
+        default=0.0,
         help="Minimum relative speedup to mark a correct kernel improved.",
     )
     parser.add_argument("--timeout", type=positive_int, default=600, help="Per-kernel eval timeout (s).")

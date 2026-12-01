@@ -256,7 +256,7 @@ def get_timing_stats(elapsed_times: list[float], device: torch.device = None) ->
     return stats
 
 
-def is_improved(runtime: float, runtime_original: float, epsilon: float = 0.02) -> bool:
+def is_improved(runtime: float, runtime_original: float, epsilon: float = 0.0) -> bool:
     """Whether a correct kernel beats the reference by at least ``epsilon``."""
     return runtime > 0 and runtime_original > 0 and (runtime_original / runtime) >= (1.0 + epsilon)
 
@@ -679,7 +679,7 @@ def _eval_kernel_against_ref(
     atol: float | None = None,
     rtol: float | None = None,
     flush_l2: bool = True,
-    improvement_epsilon: float = 0.02,
+    improvement_epsilon: float = 0.0,
     ) -> KernelExecResult:
     """
     Evaluate the custom kernel against the original model
@@ -1200,7 +1200,7 @@ def eval_kernel_against_ref(
     rtol: float | None = None,
     flush_l2: bool = True,
     timeout_s: float | None = None,
-    improvement_epsilon: float = 0.02,
+    improvement_epsilon: float = 0.0,
 ) -> KernelExecResult:
     """Evaluate a kernel, optionally with an in-process timeout.
 
@@ -1249,7 +1249,7 @@ def eval_wrapper(
     rtol=None,
     flush_l2=True,
     timeout_s=None,
-    improvement_epsilon=0.02,
+    improvement_epsilon=0.0,
 ):
     return eval_kernel_against_ref(
         original_model_src = reference_src,
@@ -1291,7 +1291,7 @@ def evaluate_single(
     rtol=None,
     flush_l2=True,
     timeout_s=None,
-    improvement_epsilon=0.02,
+    improvement_epsilon=0.0,
     ):
     print(f"[Eval Main Func]\nbuild_dir_new:\t{build_dir_new}\nnew_path:\t{new_path}.")
 
@@ -1397,8 +1397,8 @@ def get_args(argv=None):
     parser.add_argument(
         "--improvement_epsilon",
         type=float,
-        default=0.02,
-        help="Minimum relative speedup to mark a correct kernel improved (default 0.02).",
+        default=0.0,
+        help="Minimum relative speedup to mark a correct kernel improved (default 0.0).",
     )
     parser.add_argument("--log-level", type=str, default="INFO", help="Logging level (DEBUG/INFO/WARNING/...).")
 

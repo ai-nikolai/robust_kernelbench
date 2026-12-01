@@ -20,9 +20,13 @@ def test_timing_stats_keep_raw_mean_for_speedups():
     assert stats["num_trials"] == 2
 
 
+def test_improved_defaults_to_any_speedup():
+    assert is_improved(2.687, 2.692)
+
+
 def test_improved_uses_explicit_epsilon():
-    assert not is_improved(2.692, 2.687)
     assert is_improved(2.0, 2.1, epsilon=0.02)
+    assert not is_improved(2.0, 2.01, epsilon=0.02)
     assert not is_improved(2.1, 2.1, epsilon=0.02)
 
 
