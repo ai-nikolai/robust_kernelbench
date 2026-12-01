@@ -35,6 +35,19 @@ def run(cmd, cwd, timeout=900):
     return proc
 
 
+def _metadata_keys(frame) -> list[str]:
+    """CSV round-trips ``metadata`` as a Python dict literal, not JSON."""
+    import ast
+
+    if "metadata" not in frame.columns or frame.empty:
+        return []
+    try:
+        value = ast.literal_eval(frame["metadata"].iloc[0])
+        return sorted(value.keys()) if isinstance(value, dict) else []
+    except (ValueError, SyntaxError):
+        return []
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--level", type=int, default=1)
@@ -118,11 +131,7 @@ def main(argv=None) -> int:
             "compiled": bool(frame["compiled"].all()),
             "correctness": bool(frame["correctness"].all()),
             "columns_present": all(column in frame.columns for column in expected_columns),
-            "metadata_keys": (
-                sorted(json.loads(frame["metadata"].iloc[0]).keys())
-                if "metadata" in frame.columns
-                else []
-            ),
+            "metadata_keys": _metadata_keys(frame),
         }
         print("[evalall] evaluations:", results["evaluations"])
 

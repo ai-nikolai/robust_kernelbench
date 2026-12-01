@@ -104,9 +104,16 @@ rkb_env                              # torch/ROCm/device summary (needs a GPU no
 | `KB_CACHE_ROOT` | `${TMPDIR:-/tmp}/rkb-$USER` |
 | `TORCH_EXTENSIONS_DIR` / `TRITON_CACHE_DIR` / `TORCHINDUCTOR_CACHE_DIR` | under `KB_CACHE_ROOT` |
 | `HF_HOME` | `~/.cache/huggingface` (persistent; datasets are reused) |
-| `HIP_VISIBLE_DEVICES` | set from `$1`/`KB_GPU` and `ROCR_VISIBLE_DEVICES` is unset |
+| `HIP_VISIBLE_DEVICES` | mirrored from Slurm's `CUDA_VISIBLE_DEVICES`; `ROCR_VISIBLE_DEVICES` is unset |
+
+Inside a Slurm allocation you normally do **not** set `KB_GPU` — the cgroup only
+exposes the allocated GPUs and the script mirrors the allocation. Use
+`source scripts/amd_env.sh 3` (or `KB_GPU=3`) only when you hold the whole node
+(e.g. `--gres=gpu:mi300x:8`) and want to pin one device.
 
 There is no conda, no `module`, and no per-job scratch GRES on this cluster.
+The analysis extras (`matplotlib 3.11.2`, `seaborn 0.13.2`) were installed into
+`~/.venvs/env_kb2` so the analysis + test suite runs without a second venv.
 The login node cannot import torch (missing `libatomic.so.1`); every GPU command
 must go through `srun`/`sbatch` on partition `gpu`.
 
