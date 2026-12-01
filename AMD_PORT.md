@@ -114,7 +114,9 @@ exposes the allocated GPUs and the script mirrors the allocation. Use
 
 **Storage:** `/home` has a per-user quota of roughly 100 GB, which is not
 enough for a 30B checkpoint plus a container image. Use `/projects` (3 TB,
-world-writable, mounted on the GPU node) or the GPU node's `$TMPDIR` (412 GB).
+persistent, mounted on the GPU node). The GPU node's `/tmp` is large (412 GB)
+but **private to each Slurm job** on this cluster, so it is only scratch: a SIF
+or checkpoint left there disappears when the job ends.
 For the baseline we use:
 
 ```bash
@@ -184,12 +186,14 @@ MI300X); it lives at:
 /projects/nr1713/rkb/containers/sglang-rocm724.sif
 ```
 
-Pull it with the cache **and build temp** on `/projects` (the login node's
-`/tmp` is too small, and home has a quota):
+Build it in a GPU job with the build temp on job-local `/tmp` (fast) and the
+SIF on `/projects` (persistent), with at least 128 GB of RAM for `mksquashfs`.
+The login node's `/tmp` is too small (60 GB) and unpacking onto `/projects`
+directly is very slow:
 
 ```bash
 export APPTAINER_CACHEDIR=/projects/nr1713/rkb/apptainer
-export APPTAINER_TMPDIR=/projects/nr1713/rkb/tmp
+export APPTAINER_TMPDIR=/tmp/rkb-build          # job-local
 apptainer pull --force /projects/nr1713/rkb/containers/sglang-rocm724.sif \
   docker://lmsysorg/sglang:v1.0.0-rocm724-mi30x
 ```
