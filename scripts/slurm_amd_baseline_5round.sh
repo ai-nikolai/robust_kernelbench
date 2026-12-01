@@ -142,6 +142,7 @@ else
     fi
     SERVER_ENVS=(
       --env "HIP_VISIBLE_DEVICES=${SERVER_GPUS}"
+      --env "CUDA_VISIBLE_DEVICES=${SERVER_GPUS}"
       --env "HF_HOME=${HF_HOME:-$HOME/.cache/huggingface}"
       --env "PYTORCH_ROCM_ARCH=${PYTORCH_ROCM_ARCH}"
       --env "TOKENIZERS_PARALLELISM=false"
@@ -175,6 +176,7 @@ else
   fi
 
   export HIP_VISIBLE_DEVICES="${SERVER_GPUS}"
+  export CUDA_VISIBLE_DEVICES="${SERVER_GPUS}"
   unset ROCR_VISIBLE_DEVICES
 
   if [ "${SERVER_STACK}" = "sglang" ]; then
@@ -234,6 +236,7 @@ else
   # shellcheck disable=SC1091
   source "${KB_VENV:-$HOME/.venvs/env_kb2}/bin/activate"
   export HIP_VISIBLE_DEVICES="${EVAL_GPU}"
+  export CUDA_VISIBLE_DEVICES="${EVAL_GPU}"
   SERVICE_URL="http://127.0.0.1:${SERVER_PORT}/v1"
   TP_FOR_EVAL="${TP}"
 fi
