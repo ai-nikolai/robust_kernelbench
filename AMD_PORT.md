@@ -77,6 +77,7 @@ Two behaviour changes you should know about (both bug fixes, not contract change
 | `scripts/slurm_amd_tests.sh` (new) | runs the pytest suite + the sharded `evaluate_all` integration check on a GPU node |
 | `tests/amd_smoke_matrix.py` (new) | the GPU smoke matrix (7 cases) |
 | `tests/amd_eval_all_integration.py` (new) | real-CLI compile -> sharded evaluate -> resume check |
+| `tests/fake_openai_server.py` (new) | offline OpenAI-compatible stub for generation/plumbing dry runs |
 | `tests/test_rocm_bootstrap.py`, `tests/test_amd_port.py` (new) | unit tests (CPU-safe parts + GPU-guarded parts) |
 
 Design rule: **explicit environment always wins**. `configure_rocm_env()` only
@@ -163,6 +164,26 @@ VERSION=amd_v1 LEVEL=1 JOBS="1 1 kernelbench" sbatch scripts/slurm_amd_pipeline.
 For a locally served model, install a ROCm-capable vLLM/SGLang in a **separate**
 venv (it pins its own torch), start it on one GPU, and pass
 `KB_MODEL_URL=http://localhost:30000/v1 SERVING_BACKEND=vllm`.
+
+**5-round baseline** (trial 1 `kernelbench`, trials 2–5 `kb_multi_stage`), the
+canonical KernelBench protocol used by the paper scripts:
+
+```bash
+# external endpoint (1 GPU)
+MODEL_URL=http://host:30000/v1 MODEL_NAME=Qwen/Qwen3-Coder-30B-A3B-Instruct \
+VERSION=amd_base_L1 sbatch --gres=gpu:mi300x:1 scripts/slurm_amd_baseline_5round.sh
+
+# local vLLM (N-1 server GPUs, last GPU for evaluation)
+SERVER_VENV=/home/nr1713/.venvs/vllm_rocm MODEL_NAME=Qwen/Qwen3-Coder-30B-A3B-Instruct \
+VERSION=amd_base_L1 sbatch --gres=gpu:mi300x:4 scripts/slurm_amd_baseline_5round.sh
+
+# plumbing dry run: 2 problems, 2 rounds, no real model
+# (tests/fake_openai_server.py + MODEL_URL, NUM_ITEMS=2 TRIAL_ROUNDS=2)
+```
+
+Results land in
+`experiments/exp_local_L1_<VERSION>_<model>_kernelbench_API1/trial_{1..5}/`.
+Round 1 is the one-shot baseline; rounds 2–5 are the multi-stage repairs.
 
 ---
 
