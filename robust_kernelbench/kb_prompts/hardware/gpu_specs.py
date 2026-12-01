@@ -118,6 +118,28 @@ GPU_SPEC_INFO = {
         "Maximum number of thread blocks per SM": "32",
         "Shared memory capacity per SM": "164 KB",
         "Maximum shared memory per thread block": "163 KB",
+    },
+    # AMD Instinct MI300X (CDNA 3, gfx942).  Values from the AMD data sheet and
+    # ROCm hardware-spec pages; kept in the same shape as the NVIDIA entries.
+    "MI300X": {
+        "GPU Vendor": "AMD",
+        "GPU Architecture": "CDNA 3 (gfx942)",
+        "GPU Memory": "192GB HBM3 with ECC",
+        "Memory Bandwidth": "5.3 TB/s",
+        "Infinity Cache (L2)": "256 MB",
+        "Compute Units": "304",
+        "SIMD Units per Compute Unit": "4",
+        "Matrix Cores": "1216",
+        "Stream Processors": "19456",
+        "Wavefront Size": "64 (wave64; twice an NVIDIA warp)",
+        "Max Clock": "2100 MHz",
+        "FP64 TFLOPS": "81.7",
+        "FP32 TFLOPS": "163.4",
+        "FP16 Matrix Core TFLOPS": "1307.4 (2614.9 with sparsity)",
+        "FP8 Matrix Core TFLOPS": "2614.9",
+        "INT8 Matrix Core TOPS": "2614.9",
+        "LDS (shared memory) capacity per Compute Unit": "64 KB",
+        "Maximum workgroup size": "1024 work-items",
     }
 }
 

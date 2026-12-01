@@ -120,9 +120,14 @@ def compile_and_get_output(source_string: str, *args):
     return _capture(lambda: compile(source_string, *args))
 
 
-def exec_and_get_output(source_string: str, context: dict):
-    """Execute Python source and return ``(result, captured_output, error)``."""
-    return _capture(lambda: exec(source_string, context))
+def exec_and_get_output(source_string: str, context: dict, filename: str = "<string>"):
+    """Execute Python source and return ``(result, captured_output, error)``.
+
+    ``filename`` becomes the ``co_filename`` of the executed code.  Passing a
+    real path is what lets ``inspect.getsource`` (Triton's ``@jit``) and
+    tracebacks point at the generated module instead of ``<string>``.
+    """
+    return _capture(lambda: exec(compile(source_string, filename, "exec"), context))
 
 
 def format_exception_string(exception_or_string, truncate: bool = True, max_length: int = 200) -> str:

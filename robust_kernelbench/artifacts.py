@@ -18,12 +18,18 @@ apart (in particular, they all agree on how a CSV is appended to after a crash).
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import os
 import sys
 from typing import Iterable
 
 import pandas as pd
+
+try:  # POSIX only; Windows falls back to unlocked appends
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None
 
 from robust_kernelbench.utils.utils import (
     construct_generation_dict,
@@ -71,13 +77,38 @@ def ensure_trailing_newline(path: str) -> None:
         pass
 
 
+@contextlib.contextmanager
+def exclusive_lock(path: str):
+    """Best-effort inter-process lock for appends to a shared CSV.
+
+    ``evaluate_all`` used to be the only writer, one child at a time.  Sharded
+    evaluation runs several jobs against the same ``evaluations.csv``, so the
+    read-check-write sequence below must not interleave.  ``flock`` is advisory
+    and may be a no-op on some network filesystems, but every writer in this
+    package goes through this function.
+    """
+    if fcntl is None:
+        yield
+        return
+    with open(path, "a+", newline="") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def append_rows(df: pd.DataFrame, path: str) -> None:
     """Append ``df`` to a CSV, creating it with a header when necessary."""
-    if os.path.exists(path) and os.path.getsize(path) > 0:
-        ensure_trailing_newline(path)
-        df.to_csv(path, index=False, header=False, mode="a")
-    else:
-        df.to_csv(path, index=False)
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with exclusive_lock(path):
+        if os.path.exists(path) and os.path.getsize(path) > 0:
+            ensure_trailing_newline(path)
+            df.to_csv(path, index=False, header=False, mode="a")
+        else:
+            df.to_csv(path, index=False)
 
 
 def count_rows(path: str) -> int:

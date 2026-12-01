@@ -32,6 +32,7 @@ import torch.nn as nn
 from robust_kernelbench import artifacts
 from robust_kernelbench.cli_utils import positive_int
 from robust_kernelbench.logging_utils import get_logger, setup_logging
+from robust_kernelbench.rocm import gcn_arch, is_rocm
 from robust_kernelbench.utils.utils import read_file
 from robust_kernelbench.utils.utils_data import KernelExecResult
 
@@ -745,6 +746,14 @@ def _eval_kernel_against_ref(
         "source_similarity": source_similarity,
         "improvement_epsilon": improvement_epsilon,
     }
+    try:
+        metadata["hardware"] = torch.cuda.get_device_name(device)
+    except Exception:  # noqa: BLE001 - device naming is informational
+        pass
+    if is_rocm():
+        metadata["backend"] = "rocm"
+        metadata["hip_version"] = torch.version.hip
+        metadata["gcn_arch"] = gcn_arch()
 
     # this is where compilation happens
     compilation_output = False
@@ -1207,6 +1216,10 @@ def eval_kernel_against_ref(
     ``timeout_s`` is best effort: ``evaluate_all`` uses a subprocess timeout as
     the authoritative guard against CUDA driver hangs.
     """
+    if build_dir:
+        build_dir = os.path.abspath(os.path.expanduser(os.fspath(build_dir)))
+    if build_dir_new:
+        build_dir_new = os.path.abspath(os.path.expanduser(os.fspath(build_dir_new)))
     try:
         with _time_limit(timeout_s):
             return _eval_kernel_against_ref(
@@ -1295,6 +1308,12 @@ def evaluate_single(
     ):
     print(f"[Eval Main Func]\nbuild_dir_new:\t{build_dir_new}\nnew_path:\t{new_path}.")
 
+    # torch's ninja runs with cwd=build_dir, so a relative build dir is joined
+    # twice on recent torch releases.  Resolve before anything uses it.
+    if build_dir:
+        build_dir = os.path.abspath(os.path.expanduser(os.fspath(build_dir)))
+    if build_dir_new:
+        build_dir_new = os.path.abspath(os.path.expanduser(os.fspath(build_dir_new)))
 
     if build_dir:
         Path(build_dir).mkdir(parents=True, exist_ok=True)

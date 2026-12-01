@@ -85,6 +85,11 @@ The pipeline is now an installable package with a real CLI, a test suite and CI:
 
 ## Getting started
 
+> **AMD / ROCm:** use [`AMD_PORT.md`](AMD_PORT.md) and
+> `requirements_rocm.txt` instead of the CUDA instructions below.
+> `requirements.txt` pins CUDA-only wheels. On ROCm, build caches are set by
+> `scripts/amd_env.sh` and GPU isolation uses `HIP_VISIBLE_DEVICES`.
+
 ### Installation
 
 Install just the evaluator (no serving stack):

@@ -1,0 +1,38 @@
+# ROCm / AMD Instinct evaluation environment.
+#
+# IMPORTANT: do not run `pip install -r requirements.txt` on AMD.  That file pins
+# CUDA-only wheels (torch==2.8.0, vllm, nvidia-ml-py, triton==3.4.0).
+#
+# torch and torchvision must come from a ROCm wheel build; they are not on PyPI
+# in that form.  The HX6 GPU nodes already provide a working venv:
+#
+#   ~/.venvs/env_kb2
+#     torch 2.12.1+rocm7.2   (torch.version.hip = 7.2.53211)
+#     torchvision 0.27.1+rocm7.2
+#     triton 3.7.1 (triton_rocm)
+#     ROCM_HOME /opt/rocm-7.2.4, device gfx942 (MI300X)
+#
+# Keep that venv (scripts/amd_env.sh activates it) or create your own with a
+# ROCm build of torch, then install the packages below.  Everything here is
+# pure-Python and does not pull a CUDA runtime.
+#
+#   uv pip install --python ~/.venvs/env_kb2/bin/python -r requirements_rocm.txt
+
+numpy==2.5.5
+pandas==3.1.1
+datasets==5.2.0
+pydantic==2.14.4
+ninja==1.13.2
+tqdm==4.70.1
+transformers==5.24.1
+scipy==1.18.1
+openai==3.59.0
+
+# Analysis / tooling (not installed in the base venv)
+matplotlib
+seaborn
+pytest
+
+# Optional: local serving on ROCm.  Install a ROCm-capable vLLM/SGLang into a
+# *separate* venv (it pins its own torch) and point KB_MODEL_URL at the server.
+# vllm-rocm / sglang-rocm builds are not part of this file on purpose.

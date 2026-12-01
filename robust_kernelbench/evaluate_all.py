@@ -9,7 +9,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from robust_kernelbench import artifacts, tasks
-from robust_kernelbench.cli_utils import non_negative_float, positive_int
+from robust_kernelbench.cli_utils import non_negative_float, non_negative_int, positive_int
 from robust_kernelbench.evaluate_single import get_dataframe_results
 from robust_kernelbench.logging_utils import get_logger, setup_logging
 from robust_kernelbench.utils.utils import (
@@ -29,6 +29,7 @@ __all__ = [
     "find_ending_digit_and_string",
     "construct_generation_dict",
     "write_code",
+    "shard_pairs",
     "eval_main_loop",
     "main",
 ]
@@ -256,6 +257,20 @@ def _record_or_count_failure(writer, *args, **kwargs) -> int:
     return 0
 
 
+def shard_pairs(pairs, shard_index: int = 0, shard_count: int = 1):
+    """Split ``(problem_id, sample_id)`` pairs across workers by problem id.
+
+    Evaluation is sequential per GPU, so a multi-GPU run is one job per shard.
+    Keeping the assignment a pure function makes it testable and guarantees the
+    shards are disjoint and cover everything.
+    """
+    if shard_count <= 1:
+        return list(pairs)
+    if not 0 <= shard_index < shard_count:
+        raise ValueError("shard_index must be in [0, shard_count)")
+    return [pair for pair in pairs if int(pair[0]) % shard_count == shard_index]
+
+
 def eval_main_loop(
     dataset,
     experiment_name,
@@ -303,7 +318,9 @@ def eval_main_loop(
 
         logger.info("evaluating problem_id=%s (%s solution(s))", problem_id, len(list_of_solutions))
 
-        build_dir = os.path.join(folder_path_kernel, get_file_name(problem_id) + "_ref_kernel")
+        build_dir = os.path.abspath(
+            os.path.join(folder_path_kernel, get_file_name(problem_id) + "_ref_kernel")
+        )
         Path(build_dir).mkdir(parents=True, exist_ok=True)
 
         sample = samples_by_problem_id.get(problem_id)
@@ -324,10 +341,12 @@ def eval_main_loop(
                 file_name_solution = get_file_name(problem_id, sample_id)
                 solution_kernel_folder_name = file_name_solution+"_solution_kernel"
 
-                build_dir_new = os.path.join(folder_path_kernel, solution_kernel_folder_name)               
+                build_dir_new = os.path.abspath(
+                    os.path.join(folder_path_kernel, solution_kernel_folder_name)
+                )
                 Path(build_dir_new).mkdir(parents=True, exist_ok=True)
 
-                code_path = os.path.join(folder_path_code, solution)
+                code_path = os.path.abspath(os.path.join(folder_path_code, solution))
 
                 ##################################
                 # WITH SUBPROCESS
@@ -519,6 +538,18 @@ def get_args(argv=None):
     )
     parser.add_argument("--timeout", type=positive_int, default=600, help="Per-kernel eval timeout (s).")
     parser.add_argument(
+        "--shard_index",
+        type=non_negative_int,
+        default=0,
+        help="Index of this shard when splitting problems across GPUs (default: 0).",
+    )
+    parser.add_argument(
+        "--shard_count",
+        type=positive_int,
+        default=1,
+        help="Total number of shards; problems are assigned by problem_id %% shard_count.",
+    )
+    parser.add_argument(
         "--eval_mem_gb",
         type=non_negative_float,
         default=64.0,
@@ -530,6 +561,8 @@ def get_args(argv=None):
     if not args.experiment_name or args.experiment_name == "exp_test_run":
         if args.experiment:
             args.experiment_name = args.experiment
+    if args.shard_index >= args.shard_count:
+        parser.error("--shard_index must be smaller than --shard_count")
     return args
 
 def _ensure_evaluations_csv(experiment_name: str, trial: int) -> None:
@@ -545,7 +578,10 @@ def _ensure_evaluations_csv(experiment_name: str, trial: int) -> None:
         from robust_kernelbench.utils.utils_data import KernelExecResult
 
         columns = list(KernelExecResult().model_dump().keys()) + ["problem_id", "sample_id"]
-        pd.DataFrame(columns=columns).to_csv(evaluations_csv, index=False)
+        with artifacts.exclusive_lock(evaluations_csv):
+            if os.path.exists(evaluations_csv) and os.path.getsize(evaluations_csv) > 0:
+                return
+            pd.DataFrame(columns=columns).to_csv(evaluations_csv, index=False)
         logger.warning("created empty evaluations.csv at %s", evaluations_csv)
     except Exception as e:  # noqa: BLE001 - analysis can still report a missing file
         logger.error("could not create %s: %s", evaluations_csv, e)
@@ -563,6 +599,17 @@ def main(argv=None) -> int:
 
     successful_pairs = get_successful_compilation(experiment_name, args.trial)
     record_failures = 0
+
+    if successful_pairs and args.shard_count > 1:
+        total_pairs = len(successful_pairs)
+        successful_pairs = shard_pairs(successful_pairs, args.shard_index, args.shard_count)
+        logger.info(
+            "shard %s/%s: %s of %s problem/sample pairs",
+            args.shard_index,
+            args.shard_count,
+            len(successful_pairs),
+            total_pairs,
+        )
 
     if successful_pairs:
         successful_problem_ids = {pid for pid, _ in successful_pairs}

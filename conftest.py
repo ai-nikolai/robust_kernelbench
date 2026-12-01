@@ -27,7 +27,11 @@ def cuda_available() -> bool:
 
 
 def has_cuda_toolkit() -> bool:
-    """Whether a CUDA compiler is available for ``torch.utils.cpp_extension.load_inline``."""
+    """Whether a GPU compiler is available for ``torch.utils.cpp_extension``.
+
+    Despite the historical name this covers both CUDA (``nvcc``) and ROCm
+    (``hipcc``); the harness hipifies inline CUDA sources automatically.
+    """
     import shutil
 
     if shutil.which("nvcc"):
@@ -37,21 +41,30 @@ def has_cuda_toolkit() -> bool:
     if cuda_home and os.path.exists(os.path.join(cuda_home, "bin", "nvcc")):
         return True
 
+    # ROCm: torch's cpp_extension shells out to hipcc from ROCM_HOME.
+    if shutil.which("hipcc"):
+        return True
+    rocm_home = os.environ.get("ROCM_HOME") or os.environ.get("ROCM_PATH") or "/opt/rocm"
+    if os.path.exists(os.path.join(rocm_home, "bin", "hipcc")):
+        return True
+
     # torch ships a CUDA runtime but not necessarily the compiler.
     try:
         import torch
 
+        if getattr(torch.version, "hip", None) and torch.cuda.is_available():
+            return True
         return bool(torch.cuda.is_available() and torch.version.cuda and shutil.which("gcc"))
     except Exception:  # pragma: no cover
         return False
 
 
 requires_gpu = pytest.mark.skipif(
-    not cuda_available(), reason="requires a CUDA device"
+    not cuda_available(), reason="requires a GPU (CUDA or ROCm)"
 )
 requires_cuda_toolkit = pytest.mark.skipif(
     not (cuda_available() and has_cuda_toolkit()),
-    reason="requires a CUDA device and a CUDA compiler (nvcc)",
+    reason="requires a GPU and a compiler (nvcc or hipcc)",
 )
 
 

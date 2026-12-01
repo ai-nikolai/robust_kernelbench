@@ -139,12 +139,29 @@ def _gpu_context_from_gpu_specs(py_path: str, gpu_name: str) -> Dict[str, str]:
 
     curr = spec_info[gpu_name]
     gpu_architecture = curr.get("GPU Architecture", "Unknown")
-    specs_bullets = "\n".join([f"- We have {v} of {k}." for k, v in curr.items() if k != "GPU Architecture"])
+    gpu_vendor = curr.get("GPU Vendor", "NVIDIA")
+    specs_bullets = "\n".join(
+        f"- We have {v} of {k}."
+        for k, v in curr.items()
+        if k not in {"GPU Architecture", "GPU Vendor"}
+    )
     defs_bullets = "\n".join([f"- {k}: {v}" for k, v in definitions.items()])
-    best_bullets = "\n".join([f"- {x}" for x in (best or [])])
+    practice_list = list(best or [])
+    if gpu_vendor == "AMD":
+        # CDNA-specific guidance, only appended for AMD specs.
+        practice_list += [
+            "Target CDNA wave64: a wavefront is 64 work-items, so size tiles, "
+            "reductions and shuffle patterns for 64 lanes rather than 32.",
+            "Use LDS (shared memory) and matrix-core (MFMA) instructions for "
+            "GEMM-like loops; avoid warp-synchronous assumptions from CUDA.",
+            "The compiler is hipcc (HIP): CUDA-style C++ is translated by hipify, "
+            "but NVIDIA-only flags (e.g. --ptxas-options) and inline PTX do not build.",
+        ]
+    best_bullets = "\n".join([f"- {x}" for x in practice_list])
 
     return {
         "gpu_name": gpu_name,
+        "gpu_vendor": gpu_vendor,
         "gpu_architecture": gpu_architecture,
         "gpu_specs_bullets": specs_bullets,
         "gpu_definitions_bullets": defs_bullets,

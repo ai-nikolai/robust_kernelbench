@@ -1,3 +1,8 @@
+import atexit
+import hashlib
+import os
+import shutil
+import tempfile
 import traceback
 
 import torch
@@ -10,6 +15,56 @@ from .utils_evaluate_common import (
     format_exception_string
 )
 
+_TEMP_SOURCE_ROOTS: list[str] = []
+
+
+def _absolute_build_dir(build_dir):
+    """Normalise a build directory to an absolute, existing path.
+
+    ``torch.utils.cpp_extension`` runs ninja with ``cwd=build_directory`` while
+    the generated source paths are recorded relative to the Python process cwd.
+    A relative build directory therefore resolves to
+    ``<build_dir>/<build_dir>/main.cpp`` on recent torch releases.  Callers
+    (``evaluate_all``, optimizer-agent launchers, the CLI) pass relative paths,
+    so normalising here keeps both entry points working.
+    """
+    if not build_dir:
+        return None
+    path = os.path.abspath(os.path.expanduser(os.fspath(build_dir)))
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _source_path(source: str, build_dir: str | None, stem: str) -> str:
+    """Write ``source`` to a real file and return its path.
+
+    The harness ``exec``s generated modules from strings.  Modern Triton reads
+    a ``@jit`` function's source with ``inspect.getsourcelines``, which fails for
+    code compiled with the synthetic ``<string>`` filename ("@jit functions
+    should be defined in a Python file").  Executing with a filename that exists
+    on disk fixes Triton and gives readable tracebacks.
+
+    The name is content-addressed so a stale linecache entry can never be served
+    for different sources.
+    """
+    digest = hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
+    filename = f"__rkb_{stem}_{digest}.py"
+
+    if build_dir:
+        directory = build_dir
+    else:
+        directory = tempfile.mkdtemp(prefix="rkb-src-")
+        _TEMP_SOURCE_ROOTS.append(directory)
+        atexit.register(shutil.rmtree, directory, True)
+        os.makedirs(directory, exist_ok=True)
+
+    path = os.path.join(directory, filename)
+    if not os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(source)
+    return path
+
+
 def load_original_model_and_inputs(
     model_original_src: str, context: dict, build_dir: str,
     ): #-> tuple[nn.Module, callable, callable]:
@@ -18,14 +73,16 @@ def load_original_model_and_inputs(
     this is pytorch reference and we feed that to model to see if there will be any improvement
     """
     if build_dir:
+        build_dir = _absolute_build_dir(build_dir)
         context["BUILD_DIRECTORY"] = build_dir
         # Add import at the start of the source code
         model_original_src = (
-            "import os\n" f"os.environ['TORCH_EXTENSIONS_DIR'] = '{build_dir}'\n"
+            "import os\n" f"os.environ['TORCH_EXTENSIONS_DIR'] = {build_dir!r}\n"
         ) + model_original_src
 
+    source_file = _source_path(model_original_src, build_dir, "reference")
     try:
-        comp_out, output, potential_exception = compile_and_get_output(model_original_src, "<string>", "exec")
+        comp_out, output, potential_exception = compile_and_get_output(model_original_src, source_file, "exec")
         if potential_exception:
             raise(potential_exception)
     except SyntaxError as e:
@@ -33,7 +90,9 @@ def load_original_model_and_inputs(
         return None, "compilation_error", (output, None)
 
     try:
-        exec_out, output2, potential_exception = exec_and_get_output(model_original_src, context)  # expose to current namespace
+        exec_out, output2, potential_exception = exec_and_get_output(
+            model_original_src, context, filename=source_file
+        )  # expose to current namespace
         if potential_exception:
             raise(potential_exception)
     except Exception as e:
@@ -59,12 +118,14 @@ def load_custom_model(
     """
     print("[Compilation] start of load custom model...")
     if build_directory:
+        build_directory = _absolute_build_dir(build_directory)
         context["BUILD_DIRECTORY"] = build_directory
         model_custom_src = (
-            "import os\n" f"os.environ['TORCH_EXTENSIONS_DIR'] = '{build_directory}'\n"
+            "import os\n" f"os.environ['TORCH_EXTENSIONS_DIR'] = {build_directory!r}\n"
         ) + model_custom_src
 
-    comp_out, output, exc = compile_and_get_output(model_custom_src, "<string>", "exec")
+    source_file = _source_path(model_custom_src, build_directory, "kernel")
+    comp_out, output, exc = compile_and_get_output(model_custom_src, source_file, "exec")
     if exc:
         exc.kernel_output_added = (
             None,
@@ -75,7 +136,7 @@ def load_custom_model(
         raise exc
     print("[Compilation] source compiled")
 
-    exec_out, output2, exc = exec_and_get_output(model_custom_src, context)
+    exec_out, output2, exc = exec_and_get_output(model_custom_src, context, filename=source_file)
     if exc:
         status = (
             "compilation_error"
