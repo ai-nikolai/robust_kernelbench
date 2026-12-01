@@ -1,20 +1,69 @@
-import traceback
+import atexit
+import hashlib
+import os
+import shutil
 import tempfile
-from typing import Any
+import traceback
 
 import torch
-import torch.nn as nn
 
-from .utils_data import (
-    CompileResult,
-    KernelExecResult
-)
+from .utils_data import CompileResult
 
 from .utils_evaluate_common import (
     exec_and_get_output,
     compile_and_get_output,
     format_exception_string
 )
+
+_TEMP_SOURCE_ROOTS: list[str] = []
+
+
+def _absolute_build_dir(build_dir):
+    """Normalise a build directory to an absolute, existing path.
+
+    ``torch.utils.cpp_extension`` runs ninja with ``cwd=build_directory`` while
+    the generated source paths are recorded relative to the Python process cwd.
+    A relative build directory therefore resolves to
+    ``<build_dir>/<build_dir>/main.cpp`` on recent torch releases.  Callers
+    (``evaluate_all``, optimizer-agent launchers, the CLI) pass relative paths,
+    so normalising here keeps both entry points working.
+    """
+    if not build_dir:
+        return None
+    path = os.path.abspath(os.path.expanduser(os.fspath(build_dir)))
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _source_path(source: str, build_dir: str | None, stem: str) -> str:
+    """Write ``source`` to a real file and return its path.
+
+    The harness ``exec``s generated modules from strings.  Modern Triton reads
+    a ``@jit`` function's source with ``inspect.getsourcelines``, which fails for
+    code compiled with the synthetic ``<string>`` filename ("@jit functions
+    should be defined in a Python file").  Executing with a filename that exists
+    on disk fixes Triton and gives readable tracebacks.
+
+    The name is content-addressed so a stale linecache entry can never be served
+    for different sources.
+    """
+    digest = hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
+    filename = f"__rkb_{stem}_{digest}.py"
+
+    if build_dir:
+        directory = build_dir
+    else:
+        directory = tempfile.mkdtemp(prefix="rkb-src-")
+        _TEMP_SOURCE_ROOTS.append(directory)
+        atexit.register(shutil.rmtree, directory, True)
+        os.makedirs(directory, exist_ok=True)
+
+    path = os.path.join(directory, filename)
+    if not os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(source)
+    return path
+
 
 def load_original_model_and_inputs(
     model_original_src: str, context: dict, build_dir: str,
@@ -24,14 +73,16 @@ def load_original_model_and_inputs(
     this is pytorch reference and we feed that to model to see if there will be any improvement
     """
     if build_dir:
+        build_dir = _absolute_build_dir(build_dir)
         context["BUILD_DIRECTORY"] = build_dir
         # Add import at the start of the source code
         model_original_src = (
-            "import os\n" f"os.environ['TORCH_EXTENSIONS_DIR'] = '{build_dir}'\n"
+            "import os\n" f"os.environ['TORCH_EXTENSIONS_DIR'] = {build_dir!r}\n"
         ) + model_original_src
 
+    source_file = _source_path(model_original_src, build_dir, "reference")
     try:
-        comp_out, output, potential_exception = compile_and_get_output(model_original_src, "<string>", "exec")
+        comp_out, output, potential_exception = compile_and_get_output(model_original_src, source_file, "exec")
         if potential_exception:
             raise(potential_exception)
     except SyntaxError as e:
@@ -39,7 +90,9 @@ def load_original_model_and_inputs(
         return None, "compilation_error", (output, None)
 
     try:
-        exec_out, output2, potential_exception = exec_and_get_output(model_original_src, context)  # expose to current namespace
+        exec_out, output2, potential_exception = exec_and_get_output(
+            model_original_src, context, filename=source_file
+        )  # expose to current namespace
         if potential_exception:
             raise(potential_exception)
     except Exception as e:
@@ -53,238 +106,184 @@ def load_original_model_and_inputs(
     return (Model, get_init_inputs_fn, get_inputs_fn), "success", (output, output2)
 
 def load_custom_model(
-    model_custom_src: str, context: dict, build_directory: str = None, device = None
-    ):# -> nn.Module:
-    """
-    Load class from custom NN.module pytorch code
-    this is the code output by LLM with calls to custom cuda kernels
+    model_custom_src: str,
+    context: dict,
+    build_directory: str | None = None,
+    device=None,
+):
+    """Load the generated module and return its ``ModelNew`` class.
+
+    A build/exec failure is raised with a ``kernel_output_added`` payload so
+    ``run_compilation`` can classify the stage and keep the diagnostics.
     """
     print("[Compilation] start of load custom model...")
-    comp_out = None
-    exec_out = None
     if build_directory:
+        build_directory = _absolute_build_dir(build_directory)
         context["BUILD_DIRECTORY"] = build_directory
-        # Add import at the start of the source code
         model_custom_src = (
-            "import os\n" f"os.environ['TORCH_EXTENSIONS_DIR'] = '{build_directory}'\n"
+            "import os\n" f"os.environ['TORCH_EXTENSIONS_DIR'] = {build_directory!r}\n"
         ) + model_custom_src
 
-    try:
-        print(f"[Compilation] - Attempting Compilation")
-        comp_out, output, potential_exception = compile_and_get_output(model_custom_src, "<string>", "exec")
-        if potential_exception:
-            potential_exception.kernel_output_added = (None, "pre_compilation_error", (output, None), (comp_out, exec_out))
-            print(f"[Compilation Error] Some error occurred.")
-            raise(potential_exception)
-        else:
-            print(f"[Compilation Success] - pot_exc: {potential_exception} &output\n---\n{output}")
-        # DANGER: need to delete refernece from global namespace
-    except SyntaxError as e:
-        print(f"[Syntax Error] in custom generated code or Compilation Error")
-        e.kernel_output_added = (None, "pre_compilation_error", (output, None), (comp_out, exec_out))
-        raise e
-    except Exception as e:
-        print(f"[Other Error] in custom generated code or Compilation Error")
-        e.kernel_output_added = (None, "pre_compilation_error", (output, None), (comp_out, exec_out))
-        raise e    
+    source_file = _source_path(model_custom_src, build_directory, "kernel")
+    comp_out, output, exc = compile_and_get_output(model_custom_src, source_file, "exec")
+    if exc:
+        exc.kernel_output_added = (
+            None,
+            "pre_compilation_error",
+            (output, None),
+            (comp_out, None),
+        )
+        raise exc
+    print("[Compilation] source compiled")
 
-        # return None, "compilation_error", (output, None), (comp_out, exec_out)
-    # try:
-    #     torch.cuda.synchronize(device=device)  # This is needed, as otherwise or something like that... as otherwise the process seems to be hanging...
-    # except Exception as e:
-    #     e.kernel_output_added =(None, "pre_compilation_error", (output, None), (comp_out, exec_out))
-    
-    try:
-        # print(f"[Exec] - Attempting Execution: {context}\n Source:\n---\n{model_custom_src}\n---\n")
-        print(f"[Exec] - Attempting Execution:\n---\n")
+    exec_out, output2, exc = exec_and_get_output(model_custom_src, context, filename=source_file)
+    if exc:
+        status = (
+            "compilation_error"
+            if isinstance(exc, RuntimeError) and "Error building extension" in str(exc)
+            else "runtime_error"
+        )
+        exc.kernel_output_added = (
+            None,
+            status,
+            (output, output2),
+            (comp_out, exec_out),
+        )
+        raise exc
+    print("[Exec] generated code executed")
 
-        exec_out, output2, potential_exception = exec_and_get_output(model_custom_src, context)
-        if potential_exception:
-            print(f"[Exec Error] Some error occurred. exception: {potential_exception}. Output:\n---\n{output2}")
-            potential_exception.kernel_output_added = (None, "runtime_error", (output, output2), (comp_out, exec_out))
-            raise(potential_exception)
-        else:
-            print(f"[Exec Success] exception: {potential_exception}. Output:\n---\n{output2}")
-        # DANGER: need to delete refernece from global namespace
-    except SyntaxError as e:
-        print(f"[Syntax Error 2] in custom generated code or Compilation Error")
-        e.kernel_output_added = (None, "runtime_error", (output, output2), (comp_out, exec_out))
-        raise(e)
-    except RuntimeError as e:
-        if "Error building extension" in str(e):
-            print(f"[Runtime Error 2] in custom generated code or Compilation Error")
-            e.kernel_output_added = (None, "compilation_error", (output, output2), (comp_out, exec_out))
-            raise(e)   
-        else:
-            print(f"[Runtime Error 2] in custom generated code or Compilation Error")
-            e.kernel_output_added = (None, "runtime_error", (output, output2), (comp_out, exec_out))
-            raise(e)
-
-    except Exception as e:
-        print(f"[Other Error 2] in custom generated code or Compilation Error")
-        e.kernel_output_added = (None, "runtime_error", (output, output2), (comp_out, exec_out))
-        raise(e)
-        # return None, "runtime_error", (output, output2), (comp_out, exec_out)
-    
-    try:
-        print("[Eval] Trying to get ModelNew")
-        ModelNew = context.get("ModelNew")
-    except Exception as e:
-        print("[Exec Error 2] Getting ModelNew failed.")
-        e.kernel_output_added = (None, "model_new_not_found_error", (output, output2), (comp_out, exec_out))
-        raise e
-
-    return ModelNew, "success", (output, output2), (comp_out, exec_out)
+    model_new = context.get("ModelNew")
+    if model_new is None:
+        exc = RuntimeError("ModelNew was not defined by the generated code")
+        exc.kernel_output_added = (
+            None,
+            "model_new_not_found_error",
+            (output, output2),
+            (comp_out, exec_out),
+        )
+        raise exc
+    return model_new, "success", (output, output2), (comp_out, exec_out)
 
 
-def run_compilation(device, custom_model_src, context, build_dir_new,):
-    """Function to just run compilation"""
-    metadata = {}  # for storing result metadata
-    metadata["hardware"] = torch.cuda.get_device_name(device=device)
-    metadata["device"] = str(device)  # for debugging
-    metadata["execution_status"] = None
-
-    # this is where compilation happens
-    compilation_output = False
+def run_compilation(device, custom_model_src, context, build_dir_new):
+    """Compile one generated kernel and classify the outcome as a ``CompileResult``."""
+    metadata = {
+        "hardware": torch.cuda.get_device_name(device=device),
+        "device": str(device),
+        "execution_status": None,
+    }
 
     if not custom_model_src:
-        error_message_formatting = "[Formatting Error] Code was empty. Make sure to produce valid code, ideally wrap it inside '```python' and '```'."
+        message = (
+            "[Formatting Error] Code was empty. Make sure to produce valid code, "
+            "ideally wrap it inside '```python' and '```'."
+        )
         return CompileResult(
             format_passed=False,
-            metadata=metadata, 
-            main_output=error_message_formatting,
-            main_output_runtime=error_message_formatting,
-            main_traceback=error_message_formatting,
-        )  # skip further steps
+            metadata=metadata,
+            main_output=message,
+            main_output_runtime=message,
+            main_traceback=message,
+        )
+
     try:
-        
-        # os.environ["TORCH_USE_CUDA_DSA"] = "1"  # compile with device side assertion
         custom_model_src = (
             "import os\n" f"os.environ['TORCH_USE_CUDA_DSA'] = '1'\n"
         ) + custom_model_src
-        # add hash for later to distinguish between multi-turn kernels
-        ModelNew, compilation_status, (std_compile, std_runtime), (comp_o, exe_o)  = load_custom_model(
-            custom_model_src, 
-            context, 
+        _, compilation_status, (std_compile, std_runtime), _ = load_custom_model(
+            custom_model_src,
+            context,
             build_dir_new,
-            device
+            device,
         )
-        compilation_output = True
-        print("[COMPILE - utils_compile.run_compilation] Loading Custom Model returned something")
         metadata["compilation_status"] = compilation_status
-        # Interesting this can cause an error during compile (I guess because some code executes the model already...)
-        # torch.cuda.synchronize(device=device)  # This is needed, as otherwise or something like that... as otherwise the process seems to be hanging...
-    except Exception as e:
-        print(
-            f"[COMPILE - utils_compile.run_compilation] ERROR - Failed to compile custom CUDA kernel: Record as compilation or runtime failure."
-        )
-        if not compilation_output:
-            print("[COMPILE - utils_compile.run_compilation] No compilation output. Therefore getting it from the exception.")
-            try:
-                _, compilation_status, (std_compile, std_runtime), (comp_o, exe_o) = e.kernel_output_added
-                print(f"[COMPILE - utils_compile.run_compilation] Got the following values: comp_status: {compilation_status}, std_compile:{std_compile}, std_runtime:{std_runtime}, comp_o:{comp_o}, exe_o:{exe_o}")
-            except:
-                print("[COMPILE - utils_compile.run_compilation] ERROR with getting .kernel_output_added")
-                pass
-
-        if "lock" in str(e) or "No such file or directory" in str(e):
-            # this is a lock file error, likely due to concurrent compilation
-            # this does not necessarily mean the compilation failed, but we should retry
-            print(
-                f"[COMPILE - utils_compile.run_compilation] Lock file error during compilation, Please retry. Error: {e}"
-            )
-            # memory_cleanup(context, device)
-            raise e
-
+    except (Exception, SystemExit) as exc:
+        payload = getattr(exc, "kernel_output_added", None)
+        if payload:
+            _, compilation_status, (std_compile, std_runtime), _ = payload
         else:
-            if compilation_status=="pre_compilation_error":
-                print("[COMPILE - utils_compile.run_compilation] --- pre_compilation_error")
-                metadata["compilation_error"] = e
-                metadata["compilation_output"] = std_compile
+            compilation_status = "compilation_error"
+            std_compile = getattr(exc, "output", "") or getattr(exc, "stderr", "") or repr(exc)
+            std_runtime = ""
 
-                tmp_traceback = traceback.format_exc() #traceback.print_exc()
-                metadata["compilation_traceback"] = tmp_traceback
+        # A lock-file error usually means another compile touched the same
+        # build tree; the caller records it and can retry.
+        if "lock" in str(exc) or "No such file or directory" in str(exc):
+            raise
 
-                # memory_cleanup(context, device)
-                return CompileResult(
-                    pre_compiled=False,
-                    compiled=False, 
-                    runtime_success=False, 
-                    metadata=metadata, 
-                    main_output=std_compile if std_compile else "",
-                    main_output_runtime=std_runtime if std_runtime else "",
-                    main_traceback=tmp_traceback if tmp_traceback else "",
-                )  # skip further steps
-            elif compilation_status=="compilation_error":
-                print("[COMPILE - utils_compile.run_compilation] --- compilation_error")
-                metadata["compilation_error"] = e
-                metadata["compilation_output"] = std_compile
-
-                tmp_traceback = traceback.format_exc() #traceback.print_exc()
-                metadata["compilation_traceback"] = tmp_traceback
-
-                # memory_cleanup(context, device)
-                return CompileResult(
-                    pre_compiled=True,
-                    compiled=False, 
-                    runtime_success=False, 
-                    metadata=metadata, 
-                    main_output=std_compile,
-                    main_output_runtime=std_runtime,
-                    main_traceback=tmp_traceback if tmp_traceback else "",
-                )  # skip further steps
-            elif compilation_status=="runtime_error":
-                print("[COMPILE - utils_compile.run_compilation] --- runtime_error")
-                metadata["runtime_error"] = e
-                metadata["runtime_output"] = std_compile
-                metadata["compilation_status"] = compilation_status
-                tmp_traceback = traceback.format_exc() #traceback.print_exc()
-                metadata["runtime_traceback"] = tmp_traceback
-
-
-                # memory_cleanup(context, device)
-                return CompileResult(
-                    pre_compiled=True,
-                    compiled=True, 
-                    runtime_success=False, 
-                    metadata=metadata, 
-                    main_output=std_compile,
-                    main_output_runtime=std_runtime,
-                    main_error=format_exception_string(e),
-                    main_traceback=tmp_traceback if tmp_traceback else "",
-                )  # skip further steps
-            elif compilation_status=="model_new_not_found_error":
-                print("[COMPILE - utils_compile.run_compilation] --- model_new_not_found_error")
-                metadata["runtime_error"] = e
-                metadata["runtime_output"] = std_runtime
-                metadata["compilation_status"] = compilation_status
-
-                tmp_traceback = traceback.format_exc() #traceback.print_exc()
-                metadata["runtime_traceback"] = tmp_traceback
-                # memory_cleanup(context, device)
-                return CompileResult(
-                    pre_compiled=True,
-                    compiled=True, 
-                    runtime_success=True, 
-                    metadata=metadata, 
-                    main_output=std_compile,
-                    main_output_runtime=std_runtime,
-                    main_error=format_exception_string(e),
-                    main_traceback=tmp_traceback if tmp_traceback else "",
-                )  # skip further steps   
-            else:
-                # memory_cleanup(context, device)
-                print(f"[COMPILE STRANGE] You are having success in compilation / runtime, but still an exception.\n---:\n{e}")
-                raise e
-                
-    print("[COMPILE - utils_compile.run_compilation] Compilation was fully successful.")
+        trace = traceback.format_exc()
+        if compilation_status == "pre_compilation_error":
+            metadata.update(
+                compilation_error=exc,
+                compilation_output=std_compile,
+                compilation_traceback=trace,
+            )
+            return CompileResult(
+                pre_compiled=False,
+                compiled=False,
+                runtime_success=False,
+                metadata=metadata,
+                main_output=std_compile,
+                main_output_runtime=std_runtime,
+                main_traceback=trace,
+            )
+        if compilation_status == "compilation_error":
+            metadata.update(
+                compilation_error=exc,
+                compilation_output=std_compile,
+                compilation_traceback=trace,
+            )
+            return CompileResult(
+                pre_compiled=True,
+                compiled=False,
+                runtime_success=False,
+                metadata=metadata,
+                main_output=std_compile,
+                main_output_runtime=std_runtime,
+                main_traceback=trace,
+            )
+        if compilation_status == "runtime_error":
+            metadata.update(
+                runtime_error=exc,
+                runtime_output=std_compile,
+                compilation_status=compilation_status,
+                runtime_traceback=trace,
+            )
+            return CompileResult(
+                pre_compiled=True,
+                compiled=True,
+                runtime_success=False,
+                metadata=metadata,
+                main_output=std_compile,
+                main_output_runtime=std_runtime,
+                main_error=format_exception_string(exc),
+                main_traceback=trace,
+            )
+        if compilation_status == "model_new_not_found_error":
+            metadata.update(
+                runtime_error=exc,
+                runtime_output=std_runtime,
+                compilation_status=compilation_status,
+                runtime_traceback=trace,
+            )
+            return CompileResult(
+                pre_compiled=True,
+                compiled=True,
+                runtime_success=True,
+                metadata=metadata,
+                main_output=std_compile,
+                main_output_runtime=std_runtime,
+                main_error=format_exception_string(exc),
+                main_traceback=trace,
+            )
+        raise
 
     return CompileResult(
         pre_compiled=True,
-        compiled=True, 
+        compiled=True,
         runtime_success=True,
         model_new_available=True,
-        metadata=metadata, 
+        metadata=metadata,
         main_output=std_compile,
         main_output_runtime=std_runtime,
-) 
+    )

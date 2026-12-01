@@ -18,8 +18,11 @@ class CompileResult(BaseModel):
 
 
 class KernelExecResult(BaseModel):
-    """
-    Single Kernel Execution
+    """Single kernel execution result.
+
+    ``correctness_success`` means the correctness check executed; use
+    ``correctness`` for the actual verdict and ``correctness_status`` for the
+    unambiguous ``pass | mismatch | error | not_run`` state.
     """
 
     cuda_success: bool = True #whether there is an illegal memory encountered
@@ -29,6 +32,10 @@ class KernelExecResult(BaseModel):
     correctness_success: bool = False #whether check_correctness() was successfully executed (not whether the output is correct)
     timing_success: bool = False #whether measuring timing was successfully executed
     correctness: bool = False #whether the output is actually correct.
+    correctness_status: str = "not_run" #pass | mismatch | error | not_run
+    is_reference_copy: str | None = None #exact | semantic | None
+    source_similarity: float | None = None #normalised 0..1 source similarity
+    improved: bool = False #speedup >= 1 + improvement_epsilon
     metadata: dict = {}
     runtime: float = -1.0  # in us, only recorded if we decide to measure performance
     runtime_stats: dict = {}  # only recorded if we decide to measure performance
