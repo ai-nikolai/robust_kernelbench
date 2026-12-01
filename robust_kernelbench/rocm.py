@@ -28,6 +28,10 @@ from pathlib import Path
 CACHE_ROOT_ENV = "KB_CACHE_ROOT"
 DISABLE_ENV = "KB_ROCM_DISABLE"
 
+# Headers CUDA ships but ROCm does not, kept here so compiled kernels that
+# include them keep building (e.g. <device_launch_parameters.h>).
+COMPAT_INCLUDE = Path(__file__).resolve().parent / "compat" / "include"
+
 _configured = False
 _reported: list[str] = []
 
@@ -128,6 +132,15 @@ def configure_rocm_env(*, create_dirs: bool = True, quiet: bool = False) -> dict
     setdefault("ROCM_HOME", home)
     setdefault("ROCM_PATH", home)
     setdefault("PYTORCH_ROCM_ARCH", gcn_arch())
+
+    # Put the compatibility headers on the compiler search path (clang/hipcc
+    # honour CPATH). Explicit CPATH entries are preserved after ours.
+    if COMPAT_INCLUDE.is_dir():
+        existing_cpath = os.environ.get("CPATH", "")
+        entries = existing_cpath.split(os.pathsep) if existing_cpath else []
+        if str(COMPAT_INCLUDE) not in entries:
+            os.environ["CPATH"] = os.pathsep.join([str(COMPAT_INCLUDE), *entries])
+            added["CPATH"] = os.environ["CPATH"]
 
     root = cache_root()
     setdefault(CACHE_ROOT_ENV, str(root))
