@@ -60,7 +60,8 @@ Two behaviour changes you should know about (both bug fixes, not contract change
 
 | File | Change |
 |---|---|
-| `robust_kernelbench/rocm.py` (new) | ROCm detection, `ROCM_HOME`, `PYTORCH_ROCM_ARCH`, cache dirs, visibility warning, `describe_environment()` |
+| `robust_kernelbench/rocm.py` (new) | ROCm detection, `ROCM_HOME`, `PYTORCH_ROCM_ARCH`, cache dirs, visibility warning, `describe_environment()`; puts `compat/include` on `CPATH` |
+| `robust_kernelbench/compat/include/device_launch_parameters.h` (new) | empty shim for a header CUDA ships but ROCm does not (hipify leaves the include) |
 | `robust_kernelbench/__init__.py` | calls `configure_rocm_env()` at import (fills only unset vars; no-op on CUDA) |
 | `robust_kernelbench/utils/utils_compile.py` | new `_absolute_build_dir()`; both loaders normalise the build dir and execute generated code from a content-addressed file (fixes Triton `@jit` + readable tracebacks) |
 | `robust_kernelbench/utils/utils_evaluate_common.py` | `exec_and_get_output(..., filename=...)` so generated code gets a real `co_filename` |
@@ -290,6 +291,12 @@ only on the nvcc-only `--ptxas-options=-v` flag — see limitations.
   rejects; it is not used by the default `kernelbench` one-shot prompt (that uses
   the clean `model_new_ex_add.py`). Prefer `--save-temps`/no flags in generated
   code. Inline PTX (`asm(...)`) also will not build.
+- **CUDA-only headers.** Generated kernels often `#include
+  <device_launch_parameters.h>`; hipify maps `cuda_runtime.h` but not this one,
+  so hipcc fails with "file not found". An empty header on `CPATH`
+  (`robust_kernelbench/compat/include`) keeps those kernels compiling without
+  editing the generated source. In the first unshimmed trial only 4/18
+  representative kernels compiled; the failures were dominated by this header.
 - **Triton needs a real file.** Before this port, generated modules were
   `exec`'d with `co_filename="<string>"`, so `inspect.getsourcelines` (used by
   Triton's `@jit`) failed with *"@jit functions should be defined in a Python
