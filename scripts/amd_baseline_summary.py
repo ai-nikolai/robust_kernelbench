@@ -40,6 +40,10 @@ def summarise_trial(trial_dir: str) -> dict:
     row: dict = {"trial_dir": os.path.basename(trial_dir)}
     row["generations"] = 0 if gens is None else len(gens)
     row["compilations"] = 0 if comps is None else len(comps)
+    if comps is not None and "compiled" in comps:
+        row["built"] = int(comps["compiled"].astype(bool).sum())
+    if comps is not None and "model_new_available" in comps:
+        row["model_new"] = int(comps["model_new_available"].astype(bool).sum())
     row["evaluated"] = 0 if evals is None else len(evals)
     if evals is None or evals.empty:
         return row
@@ -134,6 +138,8 @@ def main(argv=None) -> int:
     columns = [
         ("generations", "gens"),
         ("compilations", "comp"),
+        ("built", "built"),
+        ("model_new", "modelnew"),
         ("evaluated", "eval"),
         ("compiled_rate", "compiled"),
         ("correctness_rate", "correct"),
