@@ -32,6 +32,53 @@ DISABLE_ENV = "KB_ROCM_DISABLE"
 # include them keep building (e.g. <device_launch_parameters.h>).
 COMPAT_INCLUDE = Path(__file__).resolve().parent / "compat" / "include"
 
+# CUDA library names that generated kernels pass via extra_ldflags.  ROCm ships
+# the same functionality under HIP names; these shims let -l flags resolve.
+CUDA_LIBRARY_SHIMS = {
+    "libcudart.so": "libamdhip64.so",
+    "libcublas.so": "libhipblas.so",
+    "libcurand.so": "libhiprand.so",
+    "libcufft.so": "libhipfft.so",
+    "libcusparse.so": "libhipsparse.so",
+    "libcusolver.so": "libhipsolver.so",
+    "libnccl.so": "librccl.so",
+}
+
+
+def _make_library_shims(root: Path) -> str | None:
+    """Create libcudart.so/libcublas.so symlinks to the HIP equivalents.
+
+    Generated CUDA kernels often pass ``extra_ldflags=['-lcudart']`` (or
+    ``-lcublas``), which hipify does not rewrite.  The linker only needs a file
+    with that name on LIBRARY_PATH.
+    """
+    home = rocm_home()
+    if not home:
+        return None
+    libdir = Path(home).expanduser() / "lib"
+    if not libdir.is_dir():
+        return None
+
+    dest = root / "compat" / "lib"
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+
+    for link_name, target_name in CUDA_LIBRARY_SHIMS.items():
+        link = dest / link_name
+        if link.exists():
+            continue
+        candidates = sorted(libdir.glob(target_name + "*"))
+        target = next((c for c in candidates if c.is_file() or c.is_symlink()), None)
+        if target is None:
+            continue
+        try:
+            link.symlink_to(target)
+        except OSError:
+            pass
+    return str(dest)
+
 _configured = False
 _reported: list[str] = []
 
@@ -144,6 +191,16 @@ def configure_rocm_env(*, create_dirs: bool = True, quiet: bool = False) -> dict
 
     root = cache_root()
     setdefault(CACHE_ROOT_ENV, str(root))
+
+    # -lcudart/-lcublas -> HIP equivalents, for the linker only.
+    libshim = _make_library_shims(root)
+    if libshim:
+        existing_libpath = os.environ.get("LIBRARY_PATH", "")
+        lib_entries = existing_libpath.split(os.pathsep) if existing_libpath else []
+        if libshim not in lib_entries:
+            os.environ["LIBRARY_PATH"] = os.pathsep.join([libshim, *lib_entries])
+            added["LIBRARY_PATH"] = os.environ["LIBRARY_PATH"]
+
     # Honor a launcher-provided KB_BUILD_ROOT (optimizer-agent exports it) as the
     # parent for torch extension builds.
     setdefault("KB_BUILD_ROOT", str(root / "build"))

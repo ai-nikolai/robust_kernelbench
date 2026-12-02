@@ -45,6 +45,8 @@
 #   SERVER_PORT     30000
 #   SERVER_WAIT     3600 (seconds)
 #   SERVER_EXTRA_ARGS  extra server flags, e.g. "--trust-remote-code"
+#   EVAL_MEM_GB      evaluator RLIMIT_AS in GB; 0 = unlimited (default on ROCm,
+#                    where HIP's virtual-address reservations break under 64G)
 #   EVAL_GPU        external mode only: GPU index for the evaluator (default: first)
 set -uo pipefail
 
@@ -257,6 +259,7 @@ python -m robust_kernelbench.agent.orchestrator \
   --num_procs "${NUM_PROCS}" \
   --num_correct_trials 5 \
   --num_perf_trials 3 \
+  --eval_mem_gb "${EVAL_MEM_GB:-0}" \
   --flush_l2 \
   --eval_timeout 1800 \
   --continue_on_error \

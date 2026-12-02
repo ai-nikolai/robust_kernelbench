@@ -60,7 +60,7 @@ Two behaviour changes you should know about (both bug fixes, not contract change
 
 | File | Change |
 |---|---|
-| `robust_kernelbench/rocm.py` (new) | ROCm detection, `ROCM_HOME`, `PYTORCH_ROCM_ARCH`, cache dirs, visibility warning, `describe_environment()`; puts `compat/include` on `CPATH` |
+| `robust_kernelbench/rocm.py` (new) | ROCm detection, `ROCM_HOME`, `PYTORCH_ROCM_ARCH`, cache dirs, visibility warning, `describe_environment()`; puts `compat/include` on `CPATH` and creates `libcudart.so`/`libcublas.so` linker shims on `LIBRARY_PATH` |
 | `robust_kernelbench/compat/include/device_launch_parameters.h` (new) | empty shim for a header CUDA ships but ROCm does not (hipify leaves the include) |
 | `robust_kernelbench/__init__.py` | calls `configure_rocm_env()` at import (fills only unset vars; no-op on CUDA) |
 | `robust_kernelbench/utils/utils_compile.py` | new `_absolute_build_dir()`; both loaders normalise the build dir and execute generated code from a content-addressed file (fixes Triton `@jit` + readable tracebacks) |
@@ -297,6 +297,15 @@ only on the nvcc-only `--ptxas-options=-v` flag — see limitations.
   (`robust_kernelbench/compat/include`) keeps those kernels compiling without
   editing the generated source. In the first unshimmed trial only 4/18
   representative kernels compiled; the failures were dominated by this header.
+- **`-lcudart` / `-lcublas` in extra_ldflags.** Generated kernels often pass
+  CUDA library names that hipify does not rewrite. On ROCm the harness creates
+  `libcudart.so -> libamdhip64.so`, `libcublas.so -> libhipblas.so` (plus
+  curand/cufft/cusparse/cusolver/nccl) under `$KB_CACHE_ROOT/compat/lib` and
+  prepends it to `LIBRARY_PATH`.
+- **Do not use `--eval_mem_gb` on ROCm.** The evaluator's `RLIMIT_AS` cap (64 GB
+  by default upstream) breaks HIP: a kernel that runs and produces a wrong
+  answer with no limit becomes a runtime error or SIGSEGV under the cap. The
+  AMD scripts default `EVAL_MEM_GB=0` (unlimited).
 - **Triton needs a real file.** Before this port, generated modules were
   `exec`'d with `co_filename="<string>"`, so `inspect.getsourcelines` (used by
   Triton's `@jit`) failed with *"@jit functions should be defined in a Python

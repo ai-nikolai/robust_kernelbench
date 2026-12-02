@@ -23,7 +23,7 @@
 #
 # Environment:
 #   EXP (required) TRIAL (1) LEVEL (1) SHARD_INDEX (0) SHARD_COUNT (1)
-#   NUM_CORRECT_TRIALS (5) NUM_PERF_TRIALS (3) EVAL_TIMEOUT (600) EVAL_MEM_GB (64)
+#   NUM_CORRECT_TRIALS (5) NUM_PERF_TRIALS (3) EVAL_TIMEOUT (600) EVAL_MEM_GB (0=unlimited)
 set -uo pipefail
 
 cd "${ROBUST_KERNELBENCH_ROOT:-/home/nr1713/robust_kernelbench-v2}"
@@ -51,4 +51,4 @@ python -m robust_kernelbench.evaluate_all \
   --num_perf_trials "$NUM_PERF_TRIALS" \
   --flush_l2 \
   --timeout "${EVAL_TIMEOUT:-600}" \
-  --eval_mem_gb "${EVAL_MEM_GB:-64}"
+  --eval_mem_gb "${EVAL_MEM_GB:-0}"
