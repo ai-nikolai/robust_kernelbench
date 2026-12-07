@@ -332,15 +332,36 @@ only on the nvcc-only `--ptxas-options=-v` flag — see limitations.
 ## 7. Handoff text (for `benchmarking/ROBUST_KERNELBENCH_AMD_HANDOFF.md`)
 
 > The AMD port lives in `/home/nr1713/robust_kernelbench-v2` on branch
-> `amd-port`, based on `origin/v2` = `50d802c`. Set
+> `amd-port`, **HEAD `59d47e5`** (base `origin/v2` = `50d802c`). Set
 > `ROBUST_KERNELBENCH_ROOT` to that path **and** put it first on `PYTHONPATH`
 > (the venv's editable install points at the old `main` checkout). The interface
 > you use is unchanged: `load_dataset_for_level`, `eval_kernel_against_ref`, the
 > `metadata` keys, `improved`/`is_reference_copy`, and the `evaluate_single` CLI
-> flags. Build dirs are normalised to absolute paths, so relative and absolute
-> both work. GPU isolation: set `HIP_VISIBLE_DEVICES` (not
-> `ROCR_VISIBLE_DEVICES`); `scripts/amd_env.sh` does this. Caches:
-> `KB_CACHE_ROOT` (default `${TMPDIR:-/tmp}/rkb-$USER`) with
-> `TORCH_EXTENSIONS_DIR`, `TRITON_CACHE_DIR`, `TORCHINDUCTOR_CACHE_DIR`.
-> `PYTORCH_ROCM_ARCH=gfx942`, `ROCM_HOME=/opt/rocm` are set for you. Validation:
-> `sbatch scripts/slurm_amd_smoke.sh`; unit tests: `pytest tests/`.
+> flags. Build dirs are normalised to absolute paths.
+>
+> On ROCm the package automatically applies three compatibility fixes, all
+> verified end to end: an empty `<device_launch_parameters.h>` on `CPATH`,
+> `libcudart.so`/`libcublas.so` symlinks on `LIBRARY_PATH`, and `EVAL_MEM_GB=0`
+> in the AMD scripts (the evaluator's `RLIMIT_AS` cap breaks HIP's
+> virtual-address reservations). Do not re-enable `--eval_mem_gb`.
+>
+> Serving: **vLLM 0.11.1 ROCm 7.0 works** with
+> `rocm/vllm:rocm7.0.0_vllm_0.11.1_20251103`
+> (`/projects/nr1713/rkb/containers/vllm-rocm7.0.0-0.11.1.sif`),
+> `VLLM_ROCM_USE_AITER=0` (the aiter JIT MoE build is broken on this node) and
+> `--enforce-eager`. Two GPUs: TP=1 server + one evaluator. SGLang is **not**
+> usable here (TP=2 fails in RCCL, TP=1 hangs on completion), so keep
+> `SERVER_STACK=vllm`.
+>
+> Baseline already run (18-problem representative subset, 5 rounds,
+> `VERSION=amd_base_L1_rep_vllm`): trial 1 built 15/18, 7/15 correct, speedup
+> mean 0.54x / median 0.70x; trials 2-5 did not improve on one-shot. Full level 1
+> is not yet run. Known loose end: a few compile children crash and are recorded
+> with empty metadata (one problem id recurs) - classify them as infrastructure
+> failures if that matters.
+>
+> Validation: `sbatch scripts/slurm_amd_smoke.sh` (7/7), and
+> `sbatch scripts/slurm_amd_tests.sh` (pytest + sharded `evaluate_all`).
+> Baseline: `VERSION=... FILTER=1 sbatch --gres=gpu:mi300x:2
+> scripts/slurm_amd_baseline_5round.sh`. Results summary:
+> `python scripts/amd_baseline_summary.py experiments/exp_local_L1_<VERSION>_*`.
