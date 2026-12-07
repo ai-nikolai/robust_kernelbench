@@ -306,6 +306,14 @@ only on the nvcc-only `--ptxas-options=-v` flag — see limitations.
   by default upstream) breaks HIP: a kernel that runs and produces a wrong
   answer with no limit becomes a runtime error or SIGSEGV under the cap. The
   AMD scripts default `EVAL_MEM_GB=0` (unlimited).
+- **`RLIMIT_AS` plus `expandable_segments:True` fails on CUDA too.** A nonzero
+  `--eval_mem_gb` together with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`
+  makes the first CUDA allocation fail with `CUDA driver error: out of memory`
+  even on an idle H200. `evaluate_all` now switches the eval child to fixed
+  segments when a cap is set, and the launchers default to
+  `expandable_segments:False` whenever `EVAL_MEM_GB>0`. This mismatch caused the
+  science benchmark's 228/228 OOM rows; the same kernel passes with a 24 GB cap
+  once expandable segments are off (and also passes with no cap).
 - **Triton needs a real file.** Before this port, generated modules were
   `exec`'d with `co_filename="<string>"`, so `inspect.getsourcelines` (used by
   Triton's `@jit`) failed with *"@jit functions should be defined in a Python

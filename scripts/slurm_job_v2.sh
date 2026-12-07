@@ -180,7 +180,14 @@ trap cleanup EXIT
 export MAX_JOBS=${MAX_JOBS}
 export OMP_NUM_THREADS=${OMP_NUM_THREADS}
 # Reduces allocator fragmentation for long-lived kernels (helps avoid OOM).
-export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
+# expandable_segments reserves virtual address space; combined with a nonzero
+# EVAL_MEM_GB (RLIMIT_AS) the first CUDA allocation can fail with
+# "CUDA driver error: out of memory".  Use fixed segments when a cap is set.
+if [ "${EVAL_MEM_GB%%.*}" -gt 0 ]; then
+    export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:False}"
+else
+    export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
+fi
 
 # ----------------------------------------------------------------------
 # 2. Wait for the server to be ready

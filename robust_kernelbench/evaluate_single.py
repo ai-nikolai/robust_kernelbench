@@ -757,6 +757,10 @@ def _eval_kernel_against_ref(
 
     # this is where compilation happens
     compilation_output = False
+    # Defaults keep the error path safe when loading fails before these are set.
+    compilation_status = ""
+    std_compile = ""
+    std_runtime = ""
     try:
 
         custom_model_src = (
@@ -806,6 +810,10 @@ def _eval_kernel_against_ref(
             except Exception:
                 # hopefully this means that load_custom_model returned a useful output
                 pass
+
+        # A stage that never ran returns None; the result model requires strings.
+        std_compile = std_compile or ""
+        std_runtime = std_runtime or ""
 
         if "lock" in str(e) or "No such file or directory" in str(e):
             # this is a lock file error, likely due to concurrent compilation

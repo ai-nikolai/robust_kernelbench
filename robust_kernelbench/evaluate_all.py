@@ -133,6 +133,43 @@ def _make_preexec_fn(eval_mem_gb):
     return _apply_limit
 
 
+def _eval_child_env(eval_mem_gb):
+    """Environment overrides for one eval child (or ``None`` to inherit).
+
+    ``expandable_segments:True`` reserves virtual address space up front, and
+    ``--eval_mem_gb`` enforces a ``RLIMIT_AS`` cap.  Together they make the first
+    CUDA allocation fail with ``CUDA driver error: out of memory`` even when the
+    GPU has plenty of free memory.  Keep the cap, but switch that child to fixed
+    allocator segments.
+    """
+    if not eval_mem_gb or eval_mem_gb <= 0:
+        return None
+
+    conf = os.environ.get("PYTORCH_CUDA_ALLOC_CONF", "")
+    entries = [entry.strip() for entry in conf.split(",") if entry.strip()]
+    expandable = [
+        entry
+        for entry in entries
+        if entry.split(":", 1)[0].strip().lower() == "expandable_segments"
+    ]
+    if not expandable:
+        return None
+
+    value = expandable[0].split(":", 1)[1].strip().lower() if ":" in expandable[0] else "true"
+    if value in {"false", "0", "off", "no"}:
+        return None
+
+    env = os.environ.copy()
+    kept = [entry for entry in entries if entry not in expandable]
+    env["PYTORCH_CUDA_ALLOC_CONF"] = ",".join([*kept, "expandable_segments:False"])
+    logger.warning(
+        "eval_mem_gb=%s caps RLIMIT_AS, which conflicts with "
+        "expandable_segments; disabling expandable segments for the eval child",
+        eval_mem_gb,
+    )
+    return env
+
+
 def _kill_subprocess_group(proc, grace=10):
     """SIGKILL ``proc``'s whole process group, then reap it.
 
@@ -407,6 +444,7 @@ def eval_main_loop(
                             stderr=err_fh,
                             start_new_session=True,
                             preexec_fn=_make_preexec_fn(eval_mem_gb),
+                            env=_eval_child_env(eval_mem_gb),
                         )
                         returncode = proc.wait(timeout=timeout)
                     except subprocess.TimeoutExpired:

@@ -41,6 +41,10 @@ def test_disable_switch_is_a_noop(monkeypatch, tmp_path):
 
 
 def test_explicit_environment_wins(monkeypatch, tmp_path):
+    # These tests exercise the bootstrap logic, not host detection.  Force the
+    # ROCm branch so the suite behaves the same on CUDA hosts (where an already
+    # imported CUDA torch would otherwise make is_rocm() return False).
+    monkeypatch.setattr(rocm, "is_rocm", lambda: True)
     monkeypatch.setenv("ROCM_HOME", str(tmp_path / "rocm"))
     monkeypatch.setenv("PYTORCH_ROCM_ARCH", "gfx90a")
     monkeypatch.setenv("KB_CACHE_ROOT", str(tmp_path / "cache"))
@@ -58,6 +62,7 @@ def test_explicit_environment_wins(monkeypatch, tmp_path):
 
 
 def test_launcher_build_root_is_honoured(monkeypatch, tmp_path):
+    monkeypatch.setattr(rocm, "is_rocm", lambda: True)
     monkeypatch.setenv("ROCM_HOME", str(tmp_path / "rocm"))
     monkeypatch.setenv("KB_BUILD_ROOT", str(tmp_path / "their-build-root"))
 
@@ -78,6 +83,7 @@ def test_cache_root_defaults_under_tmpdir(monkeypatch, tmp_path):
 
 
 def test_configure_is_idempotent(monkeypatch, tmp_path):
+    monkeypatch.setattr(rocm, "is_rocm", lambda: True)
     monkeypatch.setenv("ROCM_HOME", str(tmp_path / "rocm"))
     monkeypatch.setenv("KB_CACHE_ROOT", str(tmp_path / "cache"))
 

@@ -206,6 +206,12 @@ def run_compilation(device, custom_model_src, context, build_dir_new):
             std_compile = getattr(exc, "output", "") or getattr(exc, "stderr", "") or repr(exc)
             std_runtime = ""
 
+        # ``OutputCapture`` can return ``None`` for a stage that never ran
+        # (e.g. a syntax error before execution).  The result model requires
+        # strings; without this the validation error hides the real failure.
+        std_compile = std_compile or ""
+        std_runtime = std_runtime or ""
+
         # A lock-file error usually means another compile touched the same
         # build tree; the caller records it and can retry.
         if "lock" in str(exc) or "No such file or directory" in str(exc):
@@ -225,6 +231,7 @@ def run_compilation(device, custom_model_src, context, build_dir_new):
                 metadata=metadata,
                 main_output=std_compile,
                 main_output_runtime=std_runtime,
+                main_error=format_exception_string(exc),
                 main_traceback=trace,
             )
         if compilation_status == "compilation_error":
@@ -240,6 +247,7 @@ def run_compilation(device, custom_model_src, context, build_dir_new):
                 metadata=metadata,
                 main_output=std_compile,
                 main_output_runtime=std_runtime,
+                main_error=format_exception_string(exc),
                 main_traceback=trace,
             )
         if compilation_status == "runtime_error":
