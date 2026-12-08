@@ -31,7 +31,12 @@ set -uo pipefail
 REPO_DIR="${REPO_DIR:-/hx2-weka/home/nr1713/robust_kernelbench}"
 MODEL_NAME="${MODEL_NAME:-Qwen/Qwen3-Coder-30B-A3B-Instruct}"
 DATASET="${DATASET:-ai-nikolai/ScienceKernelBench}"
-DATASET_REVISION="${DATASET_REVISION:-v0.1.0}"
+DATASET_FORMAT="${DATASET_FORMAT:-hf}"
+DATASET_PATH="${DATASET_PATH:-}"
+DATASET_REVISION="${DATASET_REVISION:-}"
+if [ "${DATASET_FORMAT}" = "hf" ]; then
+    DATASET_REVISION="${DATASET_REVISION:-v0.1.0}"
+fi
 DATASET_VERSION="${DATASET_VERSION:-0.1.0}"
 DATASET_NAME="${DATASET_NAME:-ScienceKernelBench}"
 VERSION="${VERSION:-science_v0}"
@@ -189,17 +194,26 @@ for LEVEL in ${LEVELS}; do
 
         echo "============================================================"
         echo "experiment=${EXP} level=${LEVEL} mode=${MODE}"
-        echo "dataset=${DATASET} revision=${DATASET_REVISION} version=${DATASET_VERSION}"
+        echo "dataset=${DATASET} format=${DATASET_FORMAT} path=${DATASET_PATH:-<none>} revision=${DATASET_REVISION:-<none>} version=${DATASET_VERSION}"
         echo "rounds: ${JOBS[*]}"
         echo "============================================================"
 
+        DATASET_ARGS=(
+            --dataset "${DATASET}"
+            --dataset_format "${DATASET_FORMAT}"
+            --dataset_split "level_${LEVEL}"
+            --dataset_name "${DATASET_NAME}"
+            --dataset_version "${DATASET_VERSION}"
+        )
+        if [ -n "${DATASET_PATH}" ]; then
+            DATASET_ARGS+=(--dataset_path "${DATASET_PATH}")
+        elif [ -n "${DATASET_REVISION}" ]; then
+            DATASET_ARGS+=(--dataset_revision "${DATASET_REVISION}")
+        fi
+
         if ! python3 -m robust_kernelbench.run_main \
             --experiment_name "${EXP}" \
-            --dataset "${DATASET}" \
-            --dataset_revision "${DATASET_REVISION}" \
-            --dataset_version "${DATASET_VERSION}" \
-            --dataset_split "level_${LEVEL}" \
-            --dataset_name "${DATASET_NAME}" \
+            "${DATASET_ARGS[@]}" \
             --version "${VERSION}" \
             --model_name "${MODEL_NAME}" \
             --parent_prompt_type kernelbench \
