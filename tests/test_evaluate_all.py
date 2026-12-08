@@ -14,6 +14,7 @@ import time
 
 from robust_kernelbench.evaluate_all import (
     _ensure_trailing_newline,
+    _eval_child_env,
     _kill_subprocess_group,
     write_timeout_result,
 )
@@ -117,3 +118,30 @@ def test_ensure_trailing_newline_repairs_truncated_last_line(tmp_path):
 
 def test_ensure_trailing_newline_ignores_missing_file(tmp_path):
     _ensure_trailing_newline(str(tmp_path / "absent.csv"))  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# RLIMIT_AS caps virtual address space; expandable_segments reserves it up
+# front, so the combination made the first CUDA allocation fail on H200.
+# ---------------------------------------------------------------------------
+def test_eval_child_env_disables_expandable_segments(monkeypatch):
+    monkeypatch.setenv(
+        "PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True,max_split_size_mb:128"
+    )
+
+    env = _eval_child_env(24)
+
+    assert env is not None
+    assert env["PYTORCH_CUDA_ALLOC_CONF"] == (
+        "max_split_size_mb:128,expandable_segments:False"
+    )
+
+
+def test_eval_child_env_inherits_without_cap(monkeypatch):
+    monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    assert _eval_child_env(0) is None
+
+
+def test_eval_child_env_keeps_existing_fixed_segments(monkeypatch):
+    monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:False")
+    assert _eval_child_env(24) is None

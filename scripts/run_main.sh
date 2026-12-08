@@ -72,7 +72,14 @@ ENV_KB="${ENV_KB:-env_kb2}"
 # several of them (plus the model server) is what blew through the 16 GB cgroup limit.
 export MAX_JOBS="${MAX_JOBS:-4}"
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-8}"
-export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
+# expandable_segments reserves virtual address space; combined with a nonzero
+# EVAL_MEM_GB (RLIMIT_AS) the first CUDA allocation can fail with
+# "CUDA driver error: out of memory".  Use fixed segments when a cap is set.
+if [ "${EVAL_MEM_GB%%.*}" -gt 0 ]; then
+    export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:False}"
+else
+    export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
+fi
 
 JOBS=(
  "${JOB_1:-1 1 kernelbench}"

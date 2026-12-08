@@ -62,7 +62,11 @@ if [ -n "${ROCR_VISIBLE_DEVICES:-}" ] && [ -z "${HIP_VISIBLE_DEVICES:-}" ]; then
 fi
 
 # Hugging Face caches stay on shared storage so datasets are not re-downloaded
-# for every job.  Override HF_HOME if you want them per-job.
+# for every job.  The home directory has a per-user quota on this cluster, so
+# large weights must live on /projects (KB_HF_HOME) or $TMPDIR.
+if [ -n "${KB_HF_HOME:-}" ]; then
+  export HF_HOME="$KB_HF_HOME"
+fi
 export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
 
 # --- summary ----------------------------------------------------------------

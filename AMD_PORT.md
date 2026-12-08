@@ -60,7 +60,8 @@ Two behaviour changes you should know about (both bug fixes, not contract change
 
 | File | Change |
 |---|---|
-| `robust_kernelbench/rocm.py` (new) | ROCm detection, `ROCM_HOME`, `PYTORCH_ROCM_ARCH`, cache dirs, visibility warning, `describe_environment()` |
+| `robust_kernelbench/rocm.py` (new) | ROCm detection, `ROCM_HOME`, `PYTORCH_ROCM_ARCH`, cache dirs, visibility warning, `describe_environment()`; puts `compat/include` on `CPATH` and creates `libcudart.so`/`libcublas.so` linker shims on `LIBRARY_PATH` |
+| `robust_kernelbench/compat/include/device_launch_parameters.h` (new) | empty shim for a header CUDA ships but ROCm does not (hipify leaves the include) |
 | `robust_kernelbench/__init__.py` | calls `configure_rocm_env()` at import (fills only unset vars; no-op on CUDA) |
 | `robust_kernelbench/utils/utils_compile.py` | new `_absolute_build_dir()`; both loaders normalise the build dir and execute generated code from a content-addressed file (fixes Triton `@jit` + readable tracebacks) |
 | `robust_kernelbench/utils/utils_evaluate_common.py` | `exec_and_get_output(..., filename=...)` so generated code gets a real `co_filename` |
@@ -78,6 +79,7 @@ Two behaviour changes you should know about (both bug fixes, not contract change
 | `tests/amd_smoke_matrix.py` (new) | the GPU smoke matrix (7 cases) |
 | `tests/amd_eval_all_integration.py` (new) | real-CLI compile -> sharded evaluate -> resume check |
 | `tests/fake_openai_server.py` (new) | offline OpenAI-compatible stub for generation/plumbing dry runs |
+| `tests/simple_hf_openai_server.py` (new) | tiny transformers-backed OpenAI server for a quick real-model check (e.g. Qwen3-0.6B) |
 | `tests/test_rocm_bootstrap.py`, `tests/test_amd_port.py` (new) | unit tests (CPU-safe parts + GPU-guarded parts) |
 
 Design rule: **explicit environment always wins**. `configure_rocm_env()` only
@@ -93,6 +95,10 @@ cd /home/nr1713/robust_kernelbench-v2
 source scripts/amd_env.sh            # optional arg: GPU index, e.g. 1
 rkb_env                              # torch/ROCm/device summary (needs a GPU node)
 ```
+
+The AMD Slurm scripts pin their working directory with `#SBATCH --chdir` (and
+honour `ROBUST_KERNELBENCH_ROOT`), so results always land in this checkout's
+`experiments/` regardless of where `sbatch` was invoked.
 
 `scripts/amd_env.sh` sets:
 
@@ -111,6 +117,22 @@ Inside a Slurm allocation you normally do **not** set `KB_GPU` — the cgroup on
 exposes the allocated GPUs and the script mirrors the allocation. Use
 `source scripts/amd_env.sh 3` (or `KB_GPU=3`) only when you hold the whole node
 (e.g. `--gres=gpu:mi300x:8`) and want to pin one device.
+
+**Storage:** `/home` has a per-user quota of roughly 100 GB, which is not
+enough for a 30B checkpoint plus a container image. Use `/projects` (3 TB,
+persistent, mounted on the GPU node). The GPU node's `/tmp` is large (412 GB)
+but **private to each Slurm job** on this cluster, so it is only scratch: a SIF
+or checkpoint left there disappears when the job ends.
+For the baseline we use:
+
+```bash
+export KB_HF_HOME=/projects/nr1713/rkb/hf          # model weights
+export APPTAINER_CACHEDIR=/projects/nr1713/rkb/apptainer
+# SIF: /projects/nr1713/rkb/containers/sglang-rocm724.sif
+```
+
+`KB_HF_HOME` is honoured by `scripts/amd_env.sh`; an explicitly exported
+`HF_HOME` always wins.
 
 There is no conda, no `module`, and no per-job scratch GRES on this cluster.
 The analysis extras (`matplotlib 3.11.2`, `seaborn 0.13.2`) were installed into
@@ -162,7 +184,46 @@ VERSION=amd_v1 LEVEL=1 JOBS="1 1 kernelbench" sbatch scripts/slurm_amd_pipeline.
 ```
 
 For a locally served model, install a ROCm-capable vLLM/SGLang in a **separate**
-venv (it pins its own torch), start it on one GPU, and pass
+venv (it pins its own torch), or use an Apptainer image. The lmsysorg image
+matching this cluster is `lmsysorg/sglang:v1.0.0-rocm724-mi30x` (ROCm 7.24,
+MI300X); it lives at:
+
+```bash
+/projects/nr1713/rkb/containers/sglang-rocm724.sif
+```
+
+Build it in a GPU job with the build temp on job-local `/tmp` (fast) and the
+SIF on `/projects` (persistent), with at least 128 GB of RAM for `mksquashfs`.
+The login node's `/tmp` is too small (60 GB) and unpacking onto `/projects`
+directly is very slow:
+
+```bash
+export APPTAINER_CACHEDIR=/projects/nr1713/rkb/apptainer
+export APPTAINER_TMPDIR=/tmp/rkb-build          # job-local
+apptainer pull --force /projects/nr1713/rkb/containers/sglang-rocm724.sif \
+  docker://lmsysorg/sglang:v1.0.0-rocm724-mi30x
+```
+
+A vLLM alternative (ROCm 7.0 user-space, compatible with the 7.2.4 driver) is
+`rocm/vllm:rocm7.0.0_vllm_0.11.1_20251103`; point `SERVER_IMAGE` at its SIF and
+leave `SERVER_STACK=vllm`. On this node vLLM's aiter fast path is broken
+(`ModuleNotFoundError: aiter.jit.module_moe_ck2stages_*` during engine init),
+so export `VLLM_ROCM_USE_AITER=0`; the script forwards it into the container.
+With that, Qwen3-Coder-30B-A3B serves on one MI300X (ready ~120 s,
+~19 tok/s single stream steady state) using `SERVER_EXTRA_ARGS="--enforce-eager"`.
+
+For a quick "is any LLM answering?" check without vLLM/SGLang:
+
+```bash
+python tests/simple_hf_openai_server.py --model Qwen/Qwen3-0.6B --port 30127
+curl -s localhost:30127/v1/models
+```
+
+`slurm_amd_baseline_5round.sh` supports the container directly with
+`SERVER_IMAGE=... SERVER_STACK=sglang`; it binds `$HOME`, `/projects` and
+`$TMPDIR` into the container and runs `python -m sglang.launch_server`.
+
+For a venv instead, start the server on one GPU and pass
 `KB_MODEL_URL=http://localhost:30000/v1 SERVING_BACKEND=vllm`.
 
 **5-round baseline** (trial 1 `kernelbench`, trials 2–5 `kb_multi_stage`), the
@@ -173,9 +234,14 @@ canonical KernelBench protocol used by the paper scripts:
 MODEL_URL=http://host:30000/v1 MODEL_NAME=Qwen/Qwen3-Coder-30B-A3B-Instruct \
 VERSION=amd_base_L1 sbatch --gres=gpu:mi300x:1 scripts/slurm_amd_baseline_5round.sh
 
-# local vLLM (N-1 server GPUs, last GPU for evaluation)
+# local server (N-1 server GPUs, last GPU for evaluation; TP must divide heads)
 SERVER_VENV=/home/nr1713/.venvs/vllm_rocm MODEL_NAME=Qwen/Qwen3-Coder-30B-A3B-Instruct \
-VERSION=amd_base_L1 sbatch --gres=gpu:mi300x:4 scripts/slurm_amd_baseline_5round.sh
+VERSION=amd_base_L1 sbatch --gres=gpu:mi300x:3 scripts/slurm_amd_baseline_5round.sh
+
+# or an Apptainer image (the lmsysorg ROCm 7.24 MI300X image matches this stack)
+SERVER_IMAGE=$HOME/containers/sglang-rocm724.sif SERVER_STACK=sglang \
+MODEL_NAME=Qwen/Qwen3-Coder-30B-A3B-Instruct \
+VERSION=amd_base_L1 sbatch --gres=gpu:mi300x:3 scripts/slurm_amd_baseline_5round.sh
 
 # plumbing dry run: 2 problems, 2 rounds, no real model
 # (tests/fake_openai_server.py + MODEL_URL, NUM_ITEMS=2 TRIAL_ROUNDS=2)
@@ -184,6 +250,14 @@ VERSION=amd_base_L1 sbatch --gres=gpu:mi300x:4 scripts/slurm_amd_baseline_5round
 Results land in
 `experiments/exp_local_L1_<VERSION>_<model>_kernelbench_API1/trial_{1..5}/`.
 Round 1 is the one-shot baseline; rounds 2–5 are the multi-stage repairs.
+
+Per-trial numbers (correct for subsets, unlike the upstream `*_global` columns
+which assume 100 problems):
+
+```bash
+python scripts/amd_baseline_summary.py experiments/exp_local_L1_<VERSION>_* \
+  --csv analysis_output/<VERSION>_summary.csv
+```
 
 ---
 
@@ -217,6 +291,29 @@ only on the nvcc-only `--ptxas-options=-v` flag — see limitations.
   rejects; it is not used by the default `kernelbench` one-shot prompt (that uses
   the clean `model_new_ex_add.py`). Prefer `--save-temps`/no flags in generated
   code. Inline PTX (`asm(...)`) also will not build.
+- **CUDA-only headers.** Generated kernels often `#include
+  <device_launch_parameters.h>`; hipify maps `cuda_runtime.h` but not this one,
+  so hipcc fails with "file not found". An empty header on `CPATH`
+  (`robust_kernelbench/compat/include`) keeps those kernels compiling without
+  editing the generated source. In the first unshimmed trial only 4/18
+  representative kernels compiled; the failures were dominated by this header.
+- **`-lcudart` / `-lcublas` in extra_ldflags.** Generated kernels often pass
+  CUDA library names that hipify does not rewrite. On ROCm the harness creates
+  `libcudart.so -> libamdhip64.so`, `libcublas.so -> libhipblas.so` (plus
+  curand/cufft/cusparse/cusolver/nccl) under `$KB_CACHE_ROOT/compat/lib` and
+  prepends it to `LIBRARY_PATH`.
+- **Do not use `--eval_mem_gb` on ROCm.** The evaluator's `RLIMIT_AS` cap (64 GB
+  by default upstream) breaks HIP: a kernel that runs and produces a wrong
+  answer with no limit becomes a runtime error or SIGSEGV under the cap. The
+  AMD scripts default `EVAL_MEM_GB=0` (unlimited).
+- **`RLIMIT_AS` plus `expandable_segments:True` fails on CUDA too.** A nonzero
+  `--eval_mem_gb` together with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`
+  makes the first CUDA allocation fail with `CUDA driver error: out of memory`
+  even on an idle H200. `evaluate_all` now switches the eval child to fixed
+  segments when a cap is set, and the launchers default to
+  `expandable_segments:False` whenever `EVAL_MEM_GB>0`. This mismatch caused the
+  science benchmark's 228/228 OOM rows; the same kernel passes with a 24 GB cap
+  once expandable segments are off (and also passes with no cap).
 - **Triton needs a real file.** Before this port, generated modules were
   `exec`'d with `co_filename="<string>"`, so `inspect.getsourcelines` (used by
   Triton's `@jit`) failed with *"@jit functions should be defined in a Python
@@ -243,15 +340,36 @@ only on the nvcc-only `--ptxas-options=-v` flag — see limitations.
 ## 7. Handoff text (for `benchmarking/ROBUST_KERNELBENCH_AMD_HANDOFF.md`)
 
 > The AMD port lives in `/home/nr1713/robust_kernelbench-v2` on branch
-> `amd-port`, based on `origin/v2` = `50d802c`. Set
+> `amd-port`, **HEAD `59d47e5`** (base `origin/v2` = `50d802c`). Set
 > `ROBUST_KERNELBENCH_ROOT` to that path **and** put it first on `PYTHONPATH`
 > (the venv's editable install points at the old `main` checkout). The interface
 > you use is unchanged: `load_dataset_for_level`, `eval_kernel_against_ref`, the
 > `metadata` keys, `improved`/`is_reference_copy`, and the `evaluate_single` CLI
-> flags. Build dirs are normalised to absolute paths, so relative and absolute
-> both work. GPU isolation: set `HIP_VISIBLE_DEVICES` (not
-> `ROCR_VISIBLE_DEVICES`); `scripts/amd_env.sh` does this. Caches:
-> `KB_CACHE_ROOT` (default `${TMPDIR:-/tmp}/rkb-$USER`) with
-> `TORCH_EXTENSIONS_DIR`, `TRITON_CACHE_DIR`, `TORCHINDUCTOR_CACHE_DIR`.
-> `PYTORCH_ROCM_ARCH=gfx942`, `ROCM_HOME=/opt/rocm` are set for you. Validation:
-> `sbatch scripts/slurm_amd_smoke.sh`; unit tests: `pytest tests/`.
+> flags. Build dirs are normalised to absolute paths.
+>
+> On ROCm the package automatically applies three compatibility fixes, all
+> verified end to end: an empty `<device_launch_parameters.h>` on `CPATH`,
+> `libcudart.so`/`libcublas.so` symlinks on `LIBRARY_PATH`, and `EVAL_MEM_GB=0`
+> in the AMD scripts (the evaluator's `RLIMIT_AS` cap breaks HIP's
+> virtual-address reservations). Do not re-enable `--eval_mem_gb`.
+>
+> Serving: **vLLM 0.11.1 ROCm 7.0 works** with
+> `rocm/vllm:rocm7.0.0_vllm_0.11.1_20251103`
+> (`/projects/nr1713/rkb/containers/vllm-rocm7.0.0-0.11.1.sif`),
+> `VLLM_ROCM_USE_AITER=0` (the aiter JIT MoE build is broken on this node) and
+> `--enforce-eager`. Two GPUs: TP=1 server + one evaluator. SGLang is **not**
+> usable here (TP=2 fails in RCCL, TP=1 hangs on completion), so keep
+> `SERVER_STACK=vllm`.
+>
+> Baseline already run (18-problem representative subset, 5 rounds,
+> `VERSION=amd_base_L1_rep_vllm`): trial 1 built 15/18, 7/15 correct, speedup
+> mean 0.54x / median 0.70x; trials 2-5 did not improve on one-shot. Full level 1
+> is not yet run. Known loose end: a few compile children crash and are recorded
+> with empty metadata (one problem id recurs) - classify them as infrastructure
+> failures if that matters.
+>
+> Validation: `sbatch scripts/slurm_amd_smoke.sh` (7/7), and
+> `sbatch scripts/slurm_amd_tests.sh` (pytest + sharded `evaluate_all`).
+> Baseline: `VERSION=... FILTER=1 sbatch --gres=gpu:mi300x:2
+> scripts/slurm_amd_baseline_5round.sh`. Results summary:
+> `python scripts/amd_baseline_summary.py experiments/exp_local_L1_<VERSION>_*`.
